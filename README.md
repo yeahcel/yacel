@@ -27,13 +27,13 @@ yacel verify
 compile ok
 tests 6 passed, 0 failed
 shipping src/lib.rs:30  (uses changed `FREE_SHIPPING`)
-  DIFFERS on 7 of 1000 inputs | tests catch 4 of 5 deliberate faults
-  7 inputs, e.g. total=97
+  DIFFERS on 59 of 1000 inputs | tests catch 4 of 5 deliberate faults
+  59 inputs, e.g. total=90
     was 15
     now 0
 ```
 
-Testler geçti ama 97 liralık siparişin kargosu ücretsiz oldu. İstenen buysa sorun yok, değilse hata testten önce bulundu.
+Testler geçti ama 90 liralık siparişin kargosu ücretsiz oldu. İstenen buysa sorun yok, değilse hata testten önce bulundu.
 
 | Komut | Ne yapar |
 |---|---|
@@ -87,18 +87,21 @@ NOT COMPARED and NOT MEASURED as unchecked, and say so in the summary.
 
 ## Ölçümler
 
-20 gerçek kütüphanede:
+| Soru | Sonuç |
+|---|---|
+| Gerçek düzeltmeleri görüyor mu? | 25 açık kaynak projedeki 31 sürüm güncellemesinin **18'inde** davranış farkı gösterdi. Araç bu projelere göre ayarlanmadı |
+| Değişen fonksiyonların kaçı karşılaştırılabiliyor? | Aynı güncellemelerde 451 fonksiyonun 190'ı, **%42** |
+| Yanlış alarm veriyor mu? | 33 kütüphane kendisiyle karşılaştırıldı. 1.846 karşılaştırmada **0** |
+| Karşılaştırabildiği fonksiyonda hatayı kaçırıyor mu? | Bilerek yapılan hataların yaklaşık **%91'ini** gördü |
 
-- 735 fonksiyonun 573'ü karşılaştırılabildi, **yanlış alarm çıkmadı**.
-- Testlerin yakaladığı gerçek hataların yaklaşık **%91'ini** `diff` test çalıştırmadan gördü.
-
-Yöntem ve bu sayıların sınırları PLAN.md'nin Ek B.6 bölümünde. Aracın agent'ları gerçekten hızlandırıp hızlandırmadığı **henüz ölçülmedi**.
+Yani araç bir fark gösterdiğinde güvenilirdir, ama gerçek değişikliklerin yarıdan fazlasında bazı fonksiyonlara bakamaz ve bunu `NOT COMPARED` diye yazar. Yöntem ve sınırlar PLAN.md'nin Ek B.6 ve B.7 bölümlerinde. Aracın agent'ları gerçekten hızlandırıp hızlandırmadığı **henüz ölçülmedi**.
 
 ## Sınırlar
 
-- **Saf hesap kodunda güçlü, uygulama kodunda zayıftır.** Dosya, süreç ve dış kütüphane türleriyle dolu bir projede (bu aracın kendi kodu) fonksiyonların yalnızca %13'ü karşılaştırılabildi.
+- **Saf hesap kodunda güçlü, uygulama kodunda zayıftır.** Dosya, süreç ve dış kütüphane türleriyle dolu bir projede (bu aracın kendi kodu) fonksiyonların yalnızca %15'i karşılaştırılabildi.
 - **"same" kanıt değildir.** Yalnızca denenen girdilerde fark görülmediğini söyler.
 - Dosya, ağ, süreç veya saat kullanan ve `async` olan fonksiyonlar çalıştırılmaz. Bunlar `NOT COMPARED` diye nedeniyle birlikte yazılır.
-- Bu süzgeç kaynak koda bakar, tür çözümlemesi yapmaz. Tanıdığı saf kütüphanelerin listesi `effects.rs` içindedir. `--pure AD` ile eklediğiniz kütüphaneye siz kefil olursunuz.
+- Bu süzgeç kaynak koda bakar, tür çözümlemesi yapmaz. Bağımlılıkların kaynağını da okur: dosyaya, ağa, sürece, yabancı fonksiyona veya assembly'ye hiç dokunmayan kütüphaneyi saf sayar. Bunun dışında güvendiği kütüphanelerin listesi `effects.rs` içindedir. `--pure AD` ile eklediğiniz kütüphaneye siz kefil olursunuz.
+- Bu makinede derlenmeyen kod (`#[cfg(windows)]` gibi) karşılaştırılmaz. Değiştiyse `NOT VERIFIED` diye yazılır.
 - `verify` ve `strength` projenin kendi testlerini çalıştırır. `strength` bunları bozulmuş hesap koduyla çalıştırır. Testleriniz gerçek dosya siliyor veya canlı bir sisteme bağlanıyorsa bu komutları kullanmayın.
 - Belge testleri (`cargo test --doc`) test gücüne sayılmaz.

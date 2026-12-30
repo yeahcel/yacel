@@ -681,7 +681,7 @@ Takvim vermiyorum, çünkü ekip ve bütçe belli değil. Her faz bir **kapıyla
 - `bench/agent` altyapısı ve 12 görevlik pilot, ardından 40 görevlik ölçüm
 - Kalan 76 agent dilini yerel hız ve zamanlama açısından tarama
 
-**Durum:** Hazır olanlar `outline`, `check`, `diff`, `strength`, hepsini birleştiren `verify` ve bunları agent'a sunan MCP sunucusu (`yacel mcp`). Kalanlar `ctx`, `apply` ve deney altyapısı. Kapı 0 henüz ölçülmedi.
+**Durum:** Hazır olanlar `outline`, `check`, `diff`, `strength`, hepsini birleştiren `verify` ve bunları agent'a sunan MCP sunucusu (`yacel mcp`). Deneyin proje havuzu da seçildi (`bench/agent/pool.json`, Ek B.7). Kalanlar `ctx`, `apply` ve deney koşucusu. Kapı 0 henüz ölçülmedi.
 
 **Kapı 0:** Araçlı Rust, sade Rust'a göre doğru çözüme ulaşma süresini en az %20 kısaltıyor ve sessiz hata oranı artmıyor.
 **Geçmezse:** Araç tasarımı yanlıştır. Dile geçmeden düzeltilir.
@@ -808,7 +808,7 @@ Süre ölçümü adil olsun diye bütün kollar aynı modelle, aynı saatlerde v
 4. `ctx` için imza + çağrılan + çağıran + test toplayıcısını yaz.
 5. `apply` ekle. Davranış farkı (`diff`), test gücü (`strength`) ve MCP sunucusu bitti.
 6. `bench/agent` koşucusunu yaz: görev, kol, tekrar, süre dağılımı ve sessiz hata kaydı.
-7. 12 pilot görevi seç, gizli testlerini yaz, eşikleri kaydet.
+7. 12 pilot görevi seç, eşikleri kaydet. Havuz hazır: 25 projeden 31 gerçek değişiklik. Gizli test olarak projelerin kendi yeni testleri kullanılacak.
 8. Pilotu koş ve Kapı 0 için ilk raporu çıkar.
 9. Ek A gramerinden elle yazılmış ayrıştırıcıya ve biçimlendiriciye başla.
 10. Çekirdek kartın ilk sürümünü yaz, örneklerini CI'da ayrıştır.
@@ -964,9 +964,43 @@ Ortam: 4 çekirdekli Intel Xeon 2,60 GHz sanal makine, Linux, rustc 1.100.1, cla
 - Yakalama oranı yalnızca karşılaştırılabilen fonksiyonları sayar.
 - Süre sınırı yüzünden bozmaların bir bölümü denenmedi. Denenenler rastgele seçildi.
 - Girdi üreteci testlerdeki örnek değerleri de kullanır, bozmalar da testlerin yakaladıklarıdır. Bu, oranı yukarı çeker. Test değerleri kullanılmadan önceki ilk ölçüm 489 / 590 (%83) idi.
+- Gerçek değişikliklerde karşılaştırılabilen oran bu tablodakinin çok altında. Bkz. B.7.
 - Bozmalar tek noktalıdır. Agent'ların yaptığı hatalar daha karmaşık olabilir.
 - Kütüphaneler küçük ve çoğunlukla saf hesap yapıyor. Dosya, süreç ve dış kütüphane ağırlıklı uygulamalarda oran çok daha düşük: Aracın kendi kodunda 155 fonksiyonun yalnızca 20'si (%13) karşılaştırılabildi.
 - Bunların hiçbiri agent'ın daha hızlı veya daha hatasız çalıştığını göstermez. O sorunun yanıtı Kapı 0 deneyidir.
+
+**B.7 Gerçek değişiklikler ve deney havuzu.** 30 Aralık 2026, `226a69c` sürümü.
+
+**Havuz nasıl seçildi?** Agent deneyinde modelin yanıtı ezbere bilmemesi gerekir. Bu yüzden yalnızca 15 Ekim 2026'dan sonra yayımlanan sürümler alındı.
+
+1. Tanınmış 316 Rust kütüphanesi crates.io'da sorgulandı. 132'sinin o tarihten sonra yeni sürümü vardı.
+2. Bunlardan 291 ardışık sürüm çifti çıktı. Boyut (3–250 değişen satır), test varlığı ve lisans süzgecinden 112'si geçti.
+3. Her çiftte yeni sürümün testleri eski kodla çalıştırıldı. En az bir testin eskide kalması ve yenide geçmesi şart koşuldu. Kalan 42 çiftten geliştirmede kullanılan kütüphaneler ve testleri 40 saniyeyi aşan `mail-parser` çıkarıldı.
+4. Sonuç: 25 kütüphaneden 31 çift, `bench/agent/pool.json`. Araç bu kütüphanelere bakılarak **ayarlanmaz**. Ayar için ayrı bir geliştirme listesi var.
+
+**Aracın gerçek değişikliklerdeki başarısı.** Havuzdaki her çiftte bir hata düzeltilmiş veya davranış eklenmiştir. `yacel diff` testlere bakmadan farkı görüyor mu?
+
+| | Fark gösterilen değişiklik | Karşılaştırılabilen fonksiyon |
+|---|---|---|
+| İlk sürüm, 42 geçerli çift | 16 (%38) | 133 / 595 (%22) |
+| Güncel sürüm, ayrılmış 31 çift | 18 (%58) | 190 / 451 (%42) |
+
+İki satırın çiftleri aynı değildir ve ilk ölçümde sürüm numarası değiştirilmemişti. Numara da değişince ilk sürüm eski kodu hiç derleyemiyordu, bu kusur giderildi.
+
+**Farkı ne açtı?** Bağımlılıkların saflığını kaynaklarından belirlemek, `cfg` koşullarını hesaplamak, projenin kendi makrolarını izlemek ve kendi trait'lerini uygulayan türleri bulmak.
+
+**Kontroller:**
+
+- **Yanlış alarm:** 33 kütüphane kendisiyle karşılaştırıldı, 1.846 karşılaştırmada 0. Ara sürümde bir yanlış alarm çıktı: yavaş bir fonksiyon, makine meşgulken "sonsuz döngü" sanıldı. Artık yalnızca bir sürümde takılan girdiye daha uzun süre veriliyor.
+- **Yakalama:** B.6'daki ölçüm sekiz kütüphanede tekrarlandı, 319 / 323. Örneklem küçük ve kütüphaneler farklı ağırlıkta, B.6'daki oranın yerine geçmez.
+- **B.6'daki 20 kütüphane:** 701 fonksiyonun 613'ü karşılaştırılabiliyor (%87).
+- **Süre:** Havuzdaki bir değişiklik için ortanca 22, en uzun 93 saniye. Dört iş aynı anda ve sıfırdan derlenerek ölçüldü.
+
+**Sınırları:**
+
+- "Fark gösterildi", gösterilen farkın düzeltilen hatanın kendisi olduğu anlamına gelmez. Tek tek incelenmedi.
+- Karşılaştırılamayanların başlıca nedenleri: girdisi üretilemeyen türler, kapanış (closure) alan fonksiyonlar, dosya veya saat kullanan kod.
+- Havuz yalnızca kütüphanelerden oluşuyor. Uygulama kodunda oran daha düşük: aracın kendi kodunda 201 fonksiyonun 30'u (%15).
 
 ---
 
