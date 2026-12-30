@@ -32,8 +32,10 @@ pub struct Target {
 #[derive(Clone)]
 pub struct Package {
     pub name: String,
-    /// `name@version`, because a dependency may have the same name.
+    /// Cargo's own id, because a dependency may have the same name.
     pub spec: String,
+    /// The workspace settings make cargo choose other packages in this package's folder.
+    pub not_default: bool,
     pub dir: String,
     pub targets: Vec<Target>,
     pub deps: HashSet<String>,
@@ -103,6 +105,9 @@ pub fn same_file(a: &Path, b: &Path) -> bool {
 
 impl Repo {
     pub fn open(cwd: &Path) -> Result<(Repo, Vec<Package>), String> {
+        // Package ids contain the folder as it was given, and Windows has two ways to write some
+        // folders. All later calls use this one.
+        let cwd = canon(cwd);
         let meta = output(cargo().args(["metadata", "--no-deps", "--format-version", "1"]).current_dir(cwd))?;
         let meta: Value = serde_json::from_slice(&meta).map_err(|e| e.to_string())?;
         let path = |v: &Value| canon(Path::new(v.as_str().unwrap_or_default()));
@@ -137,7 +142,10 @@ impl Repo {
                 Some(id) if id.contains('#') => id.to_string(),
                 _ => format!("{name}@{}", p["version"].as_str().unwrap_or_default()),
             };
-            packages.push(Package { name, spec, dir: rel(path(&p["manifest_path"]).parent().unwrap_or(&root))?, targets, deps });
+            let dir = rel(path(&p["manifest_path"]).parent().unwrap_or(&root))?;
+            let default = meta["workspace_default_members"].as_array();
+            let not_default = dir == rel(&ws_root)? && default.is_some_and(|d| d.iter().any(|m| *m != p["id"]) || d.is_empty());
+            packages.push(Package { name, spec, not_default, dir, targets, deps });
         }
         let ws = rel(&ws_root)?;
         let work = Path::new(meta["target_directory"].as_str().unwrap_or("target")).join("yacel");
@@ -279,6 +287,9 @@ impl Repo {
     pub fn build_tests(&self, dest: &Path, pkg: &Package, all: bool) -> Result<(Vec<TestExe>, Vec<String>), Vec<Diag>> {
         let mut cmd = cargo();
         cmd.args(["test", "--no-run", "--message-format=json"]);
+        if pkg.not_default {
+            cmd.args(["-p", &pkg.name]);
+        }
         if all {
             cmd.args(["--tests", "--no-fail-fast"]);
         } else {

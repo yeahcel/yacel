@@ -310,6 +310,18 @@ fn line_endings_are_not_changes() {
     assert!(out.starts_with("text src/") && !out.contains("lines src/") && !out.contains("NOT VERIFIED"), "{out}");
 }
 
+#[test]
+fn the_right_package_of_a_workspace_is_compared() {
+    let p = Project::new("workspace", "pub fn f(x: u8) -> u8 { x / 2 }\n");
+    std::fs::create_dir_all(p.0.join("other/src")).unwrap();
+    p.write("Cargo.toml", "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[workspace]\nmembers = [\"other\"]\ndefault-members = [\"other\"]\n");
+    p.write("other/Cargo.toml", "[package]\nname = \"other\"\nversion = \"0.1.0\"\nedition = \"2021\"\n");
+    p.write("other/src/lib.rs", "pub fn g(x: u8) -> u8 { x / 3 }\n");
+    sh(&p.0, "cargo", &["generate-lockfile"]);
+    let (code, out) = p.yacel(&["diff", "f"]);
+    assert_eq!((code, out.contains("f src/lib.rs:1\n  same on 1000 inputs")), (0, true), "{out}");
+}
+
 const LOOPS: &str = "pub fn f(x: u32) -> u32 { x + 1 }\n#[test]\nfn fine() { assert_eq!(f(1), 2) }\n#[test]\nfn never_ends() { let mut x = f(0); while x != 0 { x = std::hint::black_box(1) } }\n";
 
 /// Programs still working in the project. Only Linux tells.
