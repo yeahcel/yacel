@@ -1,4 +1,4 @@
-# AI agent'lar için programlama dili: araştırma ve uygulama planı
+# Yapay zekânın daha hızlı ve daha hatasız kod yazacağı sistem: araştırma ve uygulama planı
 
 - **Çalışma adı:** Yacel (dosya uzantısı `.ycl`). Depo adından geldi, değiştirilebilir.
 - **Tarih:** 30 Aralık 2026
@@ -10,7 +10,7 @@ Metindeki iddiaların dayanağı şöyle işaretli:
 |---|---|
 | [K1], [K2]… | Yayımlanmış kaynak, listesi Ek C'de |
 | **[Ölçüm]** | Bu plan için yapılan yerel ölçüm, yöntemi Ek B'de |
-| **[Model]** | Yayımlanmış verilere göre ayarlanmış hesap, deney sonucu değil (Ek B.4) |
+| **[Model]** | Yayımlanmış verilerden yapılan hesap, deney sonucu değil (Ek B.4) |
 | **[Karar]** | Kanıta dayanan ama benim yaptığım tasarım seçimi |
 | **[Varsayım]** | Henüz sınanmamış, 13. bölümdeki kapılarda sınanacak |
 
@@ -18,82 +18,84 @@ Metindeki iddiaların dayanağı şöyle işaretli:
 
 ## 1. Kısa cevap
 
-**Mümkün mü?** Evet. Gereken parçaların hepsi ayrı ayrı kanıtlanmış durumda: lifetime yazmadan bellek güvenliği, C'ye yakın hız, algoritmadan ayrı optimizasyon ve makinenin okuyacağı derleyici tanıları. Agent'lar için dil tasarlamaya çalışan 83 proje de kayıtlı [K1].
+**Hedef:** Yapay zekânın doğru sonuca daha kısa sürede ulaştığı ve yanlış kodu "bitti" diye teslim etmediği bir sistem. Sistem dört parçadan oluşur: dil, denetim zinciri, agent araçları ve hızlı çalışan derleyici.
 
-**Zor olan ne?** Dili yazmak değil, dilin gerçekten daha az işle sonuç verdiğini kanıtlamak. İncelediğim projelerden yalnızca biri (Vera) agent başarı oranı yayımlamış, o ölçümde de TypeScript önde çıkmış [K2].
+**Mümkün mü?** Evet. Gereken parçalar ayrı ayrı kanıtlanmış durumda. Kanıtlanmamış olan, birlikte kullanıldıklarında bugünkü dillerden daha iyi sonuç verecekleri. Agent'lar için dil tasarlayan 83 proje kayıtlı [K1]. İncelediğim yedisinden yalnızca Vera başarı oranı yayımlamış, orada da TypeScript az farkla önde [K2].
 
-**En önemli üç bulgu:**
+**En önemli dört bulgu:**
 
-1. **Kodu kısaltmak neredeyse hiç kazandırmıyor.** Agent maliyetini kodun uzunluğu değil, tur sayısı ve okunan bağlam belirliyor. Yazılan kodu %30 kısaltmak toplam maliyeti yaklaşık %1 düşürür. Turları %30 azaltmak ise yaklaşık %40 düşürür **[Model]**.
-2. **Yeni dilin bir öğrenme bedeli var.** Tur sayısı artarsa yeni dil zarar ettirir. Dil belgesi bağlama 6 bin token ekliyor ve turlar %30 artıyorsa maliyet yaklaşık %60 yükselir **[Model]**.
-3. **Kazancın büyük kısmı araç zincirinden gelebilir.** Bu durumda önce mevcut diller üzerinde denemek gerekir. Araçlar tek başına yetiyorsa yeni dile gerek kalmayabilir.
+1. **Tipler tek başına yetmiyor.** On dili karşılaştıran bir çalışmada tipli ve dinamik dillerin çözme oranı aynı çıkmış: %65 [K21]. Yerel deneyimde tip denetimi, bilerek bozulmuş 102 koddan yalnızca %10'unu yakaladı **[Ölçüm]**.
+2. **Asıl tehlike sessiz hata.** Testleri geçen agent yamalarının %29,6'sı geliştiricinin çözümünden farklı davranıyor [K24]. Bunların hepsi hata değil, ama kimse farkı görmüyor.
+3. **Davranışı denetlemek işe yarıyor.** Aynı deneyde örnek testler hataların %84'ünü, genel kurallarla (özellik) denetim %99'unu yakaladı **[Ölçüm]**.
+4. **Hızın anahtarı derleyici değil, tur sayısı ve bekleme.** Tipik hata düzeltme görevlerinde araçlar sürenin yaklaşık %35'ini alıyor. Kalanın büyük kısmı modelin yazması [K23].
 
-**Önerim:** Dili bir seferde yazmaya başlama. Önce agent araç zincirini Rust üzerinde kur ve ölç. Paralelde küçük bir Yacel yorumlayıcısı yazıp modellerin dili belgeden öğrenebildiğini sına. İki sonuç da olumluysa derleyiciye geç. Her aşamanın bir durdurma ölçütü var (13. bölüm).
+**Bu yüzden sistemin merkezinde yeni sözdizimi değil, "yaz, kanıtla, karşılaştır" döngüsü var.** Yeni dilin gerekçesi de bu: Etkileri ve belleği denetleyen bir dilde kod güvenle çok kez çalıştırılabilir, sonuç saklanabilir, eski ve yeni sürüm otomatik karşılaştırılabilir. Bugünkü dillerde araçlar bir fonksiyonun dosyaya veya ağa dokunup dokunmadığını kesin bilemez.
+
+**Önerim:** Önce denetim zincirini Rust üzerinde kur ve ölç. Paralelde küçük bir Yacel yorumlayıcısıyla modellerin dili belgeden öğrenip öğrenemediğini sına. İki sonuç da olumluysa derleyiciye geç. Her aşamanın bir durdurma ölçütü var (13. bölüm).
 
 ---
 
-## 2. Agent maliyeti nereden geliyor?
+## 2. Süre ve hata nereden geliyor?
 
-### 2.1 Yayımlanmış veriler
+### 2.1 Süre
 
 | Bulgu | Değer | Kaynak |
 |---|---|---|
-| Kodlama görevi başına ortalama token | 2,00 milyon | [K3] |
-| Girdinin toplam token içindeki payı (OpenHands) | %98,9 | [K3] |
-| Önbellekten tekrar okunan bağlam | token'ların %95'i, maliyetin %52'si | [K3] |
-| Yeni girdi (dosya, log, araç çıktısı) | token'ların %4'ü, maliyetin %26'sı | [K3] |
-| Modelin ürettiği çıktı | token'ların %0,8'i, maliyetin %22'si | [K3] |
-| Yarı sayıda LLM çağrısı yapan sade harness | %79 daha az token, benzer doğruluk | [K3] |
-| Okuma işlemlerinin payı (Mini SWE Agent) | %76,1 | [K4] |
-| Python yerine OCaml yazmanın bedeli | 1,28–1,69 kat çıktı token'ı | [K5] |
-| Son çözüm dosyasının çıktı içindeki payı | %4,5–8,4 | [K5], özetten |
+| Araçların süredeki payı, SWE-bench Verified | %35 | [K23], özetten |
+| Araçların süredeki payı, Terminal-Bench 2.0 | %40 | [K23], özetten |
+| Araçların süredeki payı, bilimsel hesap görevleri | %54–73 | [K28], özetten |
+| Tek araç çağrısının ortanca süresi, SWE-bench Verified | 2,1 s | [K23] |
+| Sonraki araç çağrısını tahmin edip önden çalıştırmak | 1,31 kat hızlanma | [K23] |
+| Okuma işlemlerinin token payı | %76,1 | [K4] |
+| Rust'ta düzenleme sonrası `cargo check`, 66 bin satır | ~0,5 s | **[Ölçüm]** |
+| Rust'ta düzenleme sonrası tek modül testi | ~1,0 s | **[Ölçüm]** |
 
-Yani agent bütçesinin çoğunu kod yazmaya değil, kodu bulmaya, okumaya ve hatadan dönmeye harcıyor.
+%35/%65 dağılımından çıkan hesap **[Model]**:
 
-### 2.2 Maliyet modeli
-
-[K3]'teki dağılıma göre ayarladığım basit model (formül Ek B.4'te) şunu veriyor:
-
-| Senaryo | Token | Maliyet |
-|---|---|---|
-| A. Yazılan kod %30 kısalır | ~%0 | **−%1** |
-| B. A + okunan içerik %10 azalır | −%8 | −%7 |
-| C. Sıkı araç çıktısı: yeni girdi %40 azalır | −%30 | −%26 |
-| D. Tur sayısı %30 azalır | −%50 | −%41 |
-| E. C ve D birlikte | −%65 | −%55 |
-| F. Kötü yeni dil: +6 bin token belge, +%30 tur | +%82 | **+%60** |
-| G. F, ama sıkı araç çıktısıyla | +%31 | +%20 |
-| **H. Hedef: +6 bin token belge, −%25 tur, −%40 yeni girdi** | −%51 | **−%44** |
-
-Başa baş noktası da belli:
-
-- Araç desteği olmadan, dil yalnızca kendi belgesinin bedelini çıkarmak için turları **en az %8 azaltmalı**.
-- Sıkı araç çıktısıyla, turlar **%13'e kadar artsa bile** zarar etmez.
-
-Bunlar model sonucudur, deney sonucu değil. Gerçek değerler Faz 0 ve Faz 3'te ölçülecek.
-
-### 2.3 Tasarım varsayımlarının yerel ölçümü
-
-**Sözdizimi uzunluğu.** Aynı üç fonksiyon dört dilde yazıldı (o200k tokenizer):
-
-| Yacel | Python | Rust | Go |
-|---|---|---|---|
-| 430 | 445 | 587 | 643 |
-
-Yacel, tipleri ve hata türlerini açıkça yazdığı halde Python düzeyinde kalıyor. Örneklem küçük ve dört sürümü de ben yazdım.
-
-**Gövdesiz okuma.** Beş gerçek Rust kütüphanesinde (2,06 milyon token) yalnızca imza ve tipler kaynağın **%16,6'sı**, yalnızca dışa açık olanlar **%11,7'si** çıktı. Agent'a önce imzaları gösteren bir araç, okuma yükünü büyük ölçüde azaltabilir.
-
-**Tanı biçimi.** Beş tipik hatalı aynı Rust dosyası:
-
-| Biçim | Token |
+| Değişiklik | Toplam süre |
 |---|---|
-| `rustc` ham JSON | 6.037 |
-| `rustc` insan biçimi | 765 |
-| Düzeltme içeren sade JSON | 278 |
-| **Düzeltme içeren sıkı metin** | **148** |
+| Bütün araçlar 5 kat hızlanır | −%28 |
+| Tur sayısı %25 azalır | −%25 |
+| İkisinin ılımlı bileşimi: tur −%25, araçlar 2 kat hızlı | −%38 |
 
-"Agent için JSON" sloganı bu yüzden yanıltıcı. Gereken şey *yapı*, JSON değil.
+Buradan çıkan sonuç: Yalnızca hızlı bir derleyici yazmak yetmez, çünkü ölçtüğüm Rust projesinde küçük bir düzenlemenin denetimi zaten bir saniyenin altında. Kazanç, turu azaltmakta ve araçları modelle **aynı anda** çalıştırmakta.
+
+### 2.2 Hata
+
+| Bulgu | Değer | Kaynak |
+|---|---|---|
+| Testleri geçip geliştirici çözümünden farklı davranan yama | %29,6 | [K24] |
+| Testleri geçip tam test paketinde kalan yama | %7,8 | [K24] |
+| Çözme oranı, tipli ve dinamik diller | %65 ve %65 | [K21] |
+| Kısa yerine ayrıntılı tip hatası, küçük model | %41,7 → %52,8 düzeltme | [K22], özetten |
+| Kısa yerine ayrıntılı tip hatası, Haiku 4.5 | %93,3 → %95,7 düzeltme | [K22], özetten |
+| Özellik tabanlı geri bildirim, test tabanlı yönteme göre | +1,3 ile +7,9 puan (HumanEval) | [K25] |
+| Örnek test + özellik testi birlikte | 16 hatanın 13'ü (tek başına 11'er) | [K26] |
+
+Yakalanması en kolay hatalar da belli. Derlenen dört dilde en sık derleme hatası eksik içe aktarma ve uyumsuz parametre tipi, en sık çalışma hatalarından biri sınır dışı erişim. Rust derleme hatalarının %16,7'si sahiplik ve lifetime kaynaklı [K27].
+
+### 2.3 Yerel deney: hangi denetim neyi yakalıyor?
+
+Altı küçük fonksiyona 102 tek değişikliklik hata yerleştirildi (yanlış karşılaştırma, bir eksik sınır, silinmiş satır, ters argüman gibi):
+
+| Denetim | Yakalanan |
+|---|---|
+| Tip denetimi (`mypy --strict`) | %10 |
+| Otomatik rastgele girdi, yalnız "çökme veya takılma" ölçütü | %28 |
+| Fonksiyon başına 2–3 örnek test | %84 |
+| Tip + örnek test | %85 |
+| Özellik testleri | %99 |
+| Eski sürümle karşılaştırma | %99 |
+
+Kaçan tek değişiklik `max(a, b)` yerine `max(b, a)`, yani gerçekte hata değil. **Tip ve örnek test birlikteyken bile gerçek hataların yaklaşık yedide biri (101'de 14) sessizce geçiyor.**
+
+Sonucu olduğundan güçlü okumamak gerekir. Fonksiyonlar küçük, hatalar yapay, özellikleri de doğru cevabı bilerek ben yazdım. Agent'ın yazacağı özellikler daha zayıf olur. [K26]'da tek başına özellik testi, örnek testten iyi çıkmamış, birlikte iyi çıkmışlar.
+
+### 2.4 Araç çıktısı ve güvenlik denetimi ölçümleri
+
+**Gövdesiz okuma.** Beş gerçek Rust kütüphanesinde (2,06 milyon token) imza ve tipler kaynağın yalnızca **%16,6'sı**. Agent'a önce bunları göstermek okumayı hızlandırır.
+
+**Tanı biçimi.** Beş hatalı aynı Rust dosyası: `rustc` ham JSON 6.037, insan biçimi 765, düzeltme önerisini koruyan sıkı metin 148 token. Kısaltırken bilgi atılmamalı. 2.2'deki veriler ayrıntılı hatanın daha iyi düzeltildiğini gösteriyor. Atılacak olan *tekrar*, bilgi değil.
 
 **Güvenlik denetiminin hız bedeli** (Rust, `-O3`, denetimsiz koda oranla):
 
@@ -107,7 +109,7 @@ Yacel, tipleri ve hata türlerini açıkça yazdığı halde Python düzeyinde k
 | Graf gezme, referans sayımı (`Rc<RefCell>`) | 1,18–1,24 |
 | Bellek düzeni: AoS / SoA | 3,0–3,2 |
 
-Son satır en öğreticisi. **Doğru bellek düzeni 3 kat kazandırırken güvenlik denetimleri çoğu yerde %5–30 kaybettiriyor.** Dil, düzeni kolayca değiştirmeye izin verirse güvenliğin bedelini fazlasıyla geri alabilir.
+**Doğru bellek düzeni 3 kat kazandırırken güvenlik denetimleri çoğu yerde %5–30 kaybettiriyor.** Dil, düzeni kolayca değiştirmeye izin verirse güvenliğin bedelini fazlasıyla geri alabilir.
 
 ---
 
@@ -116,7 +118,7 @@ Son satır en öğreticisi. **Doğru bellek düzeni 3 kat kazandırırken güven
 | Proje | Yaklaşım | Hedef | Agent başarı kanıtı |
 |---|---|---|---|
 | Vera [K2] | Zorunlu sözleşme, SMT kanıtı, değişken adı yok | WebAssembly | 60 problem: Vera %98,7, Python %96,7, TypeScript %99,7. Kendi ölçümleri, model başına tek koşu |
-| Zero (zerolang) [K6] | JSON tanı, açık yetenekler, yerel ikili | Yerel, Wasm | Bulamadım. Projenin kimliği de değişiyor: Mayıs 2026'da sistem dili olarak tanıtıldı, okuduğum README ise "dil değil, makine kodu araç seti" diyor |
+| Zero (zerolang) [K5] | JSON tanı, açık yetenekler, yerel ikili | Yerel, Wasm | Bulamadım. Projenin kimliği de değişiyor: Mayıs 2026'da sistem dili olarak tanıtıldı, okuduğum README ise "dil değil, makine kodu araç seti" diyor |
 | MoonBit [K1] | Semantik örnekleyici, olgun araç zinciri | Wasm, JS, yerel | Katalogda sayı yok |
 | NanoLang [K1] | Her fonksiyona zorunlu test | C, Wasm, LLVM | Yok |
 | Magpie [K1] | SSA'yı doğrudan yüzey dili yapmak | LLVM | Yok. Kendi beyanı: işlem başına ~2,3 kat token |
@@ -126,10 +128,10 @@ Son satır en öğreticisi. **Doğru bellek düzeni 3 kat kazandırırken güven
 Bundan üç sonuç çıkıyor:
 
 - **Alan kalabalık.** "Agent için dil" fikri tek başına ayırt edici değil.
-- **Boş görünen yer:** yerel hız, algoritmadan ayrı optimizasyon ve *toplam agent maliyetini* bağımsız ölçen bir karşılaştırma. Yukarıdaki yedi projede üçünü birlikte görmedim. Kalan 76'sını incelemedim, bu Faz 0'da doğrulanacak.
+- **Boş görünen yer:** yerel hız, algoritmadan ayrı optimizasyon ve *sessiz hatayı ve süreyi* bağımsız ölçen bir karşılaştırma. Yukarıdaki yedi projede üçünü birlikte görmedim. Kalan 76'sını incelemedim, bu Faz 0'da doğrulanacak.
 - **Olumlu işaret:** Vera'nın eğitim verisi yok. Buna rağmen güncel modeller dili yalnızca belgesinden kullanıp %98,7'ye ulaşıyor. Bu ölçüm küçük ve doygun, ama öğrenmenin imkânsız olmadığını gösteriyor.
 
-Karşı kanıt da var. Daha eski modeller, hiç kaynağı olmayan dillerde (Gleam, MoonBit) zor fonksiyonlarda **%0–1** başarıda kalmış, örnek ve belge eklemek sınırlı iyileştirmiş [K7]. O deneyde derleyici geri bildirimi yoktu. Öğrenilebilirlik bu yüzden en büyük risk ve ilk sınanacak şey.
+Karşı kanıt da var. Daha eski modeller, hiç kaynağı olmayan dillerde (Gleam, MoonBit) zor fonksiyonlarda **%0–1** başarıda kalmış, örnek ve belge eklemek sınırlı iyileştirmiş [K6]. O deneyde derleyici geri bildirimi yoktu. Öğrenilebilirlik bu yüzden en büyük risk ve ilk sınanacak şey.
 
 ---
 
@@ -145,30 +147,80 @@ Karşı kanıt da var. Daha eski modeller, hiç kaynağı olmayan dillerde (Glea
 
 ---
 
-## 5. Daha kısa çalışmayla daha çok iş: kaldıraçlar
+## 5. Sistemin çekirdeği: yaz, kanıtla, karşılaştır
 
-Beklenen etkiye göre sıralı:
+### 5.1 Denetim merdiveni
 
-| # | Kaldıraç | Neyi azaltır | Yacel'deki karşılığı | Bugün mevcut dillerde yapılabilir mi? |
-|---|---|---|---|---|
-| 1 | Hataları tur harcamadan düzeltmek | Tur | `check --fix`, hoşgörülü ayrıştırıcı | Kısmen (`cargo fix`, `eslint --fix`) |
-| 2 | Birden çok düzenleme + denetim + testi tek çağrıda yapmak | Tur | `yacel apply` | Evet |
-| 3 | Yalnız gereken bağlamı vermek | Okuma | `yacel ctx <sembol> --budget N` | Evet, imza çıkarıcıyla |
-| 4 | Kısa ve kök nedene odaklı çıktı | Okuma | Sıkı tanı, tekrar eden hataları gizleme | Evet, sarmalayıcıyla |
-| 5 | Yalnız etkilenen testleri koşmak | Süre, log | `yacel test` | Evet, bazı araçlarla |
-| 6 | Hatayı derlemede yakalamak | Tur | Tip, etki, sahiplik, null yokluğu | Dile bağlı |
-| 7 | İmzanın her şeyi söylemesi | Okuma | Hata türü, etki ve erişim biçimi imzada | Kısmen |
-| 8 | Yarım programı çalıştırabilmek | Tur | Tipli boşluk `???` | Kısmen (`todo!()`) |
-| 9 | Belirlenimci testler | Boşa tur | Saat ve rastgelelik etki olarak takılır | Disiplinle |
-| 10 | Zengin standart kütüphane | Okuma, bağımlılık | JSON, HTTP, regex, CSV yerleşik | Dile bağlı |
-| 11 | Optimizasyonu koddan ayırmak | Hatalı düzenleme | `sched` bloğu | Sınırlı |
-| 12 | Kısa sözdizimi | Çok az | Yan etki, hedef değil | — |
+Her değişiklik aşağıdaki basamaklardan geçer. Ucuz olan önce çalışır, ilk hatada durulur:
 
-Bu sıralamayı destekleyen kanıtlar:
+| # | Basamak | Yakaladığı | Agent'tan istenen |
+|---|---|---|---|
+| 0 | Otomatik düzeltme | Yabancı sözdizimi, eksik içe aktarma, biçim | Hiçbir şey, tur harcanmaz |
+| 1 | Derleme | Tip, null, eksik `match` kolu, bellek, veri yarışı, izinsiz etki | Hiçbir şey |
+| 2 | Otomatik rastgele girdi | Çökme, takılma, bildirilmemiş hata | Hiçbir şey, girdiler tipten üretilir |
+| 3 | Eski sürümle karşılaştırma | İstenmeden değişen davranış | Farkı onaylamak veya düzeltmek |
+| 4 | Örnek testler ve özellikler | Yanlış mantık | Kuralı yazmak |
+| 5 | Sözleşme kanıtı (SMT) | Bütün girdiler için hata | İsteğe bağlı |
+| 6 | Test gücü denetimi | Zayıf test | Yakalanmayan bozulmaya test eklemek |
 
-- Derleyiciye erişim, agent'ların taban çizgisini geçtiği C görevlerinde sözdizimi hatalarını %75, tanımsız başvuruları %87 azaltmış [K8].
-- TypeScript'te derleme hatalarının %94'ü tip hatası, yalnız %6'sı sözdizimi [K9]. Asıl kazanç gramerde değil, tip bilgisinde.
-- Modele doldurulacak yerin tip tanımlarını vermek belirgin yarar sağlıyor [K10].
+6. basamak, 2.3'teki deneyin otomatik hâlidir: Sistem kodu bilerek bozar, testler fark etmezse testin zayıf olduğunu söyler.
+
+### 5.2 Davranış farkı
+
+En ayırt edici özellik bu. `yacel apply`, değişen her saf fonksiyonun eski ve yeni sürümünü aynı girdilerle çalıştırır ve farkı gösterir (tasarım örneği, gerçek çıktı değil):
+
+```text
+shop.order_total  300 girdi, 2 davranış farkı
+  lines=[]                    önce: fail EmptyOrder    sonra: 0
+  lines=[(a,-1)] prices={a:5} önce: fail BadQuantity   sonra: -5
+beklenen değişiklik mi? accept | fix
+```
+
+Agent "yalnızca yeniden düzenledim" diyorsa fark sıfır olmalıdır. [K24]'in sonradan bulduğu sorun böylece teslimden önce görünür. Etkisi olan fonksiyonlarda karşılaştırma, kaydedilmiş veya sahte etkilerle yapılır.
+
+### 5.3 Kural ile kodu ayırmak
+
+Kodu yazan model testi de yazınca aynı yanlış anlamayı ikisine birden taşıyabilir. [K25] da test üreticisinin kod üreticisiyle aynı eğilimleri paylaştığını belirtiyor. Bu yüzden:
+
+- Örnekler ve özellikler koddan **önce** yazılır.
+- `yacel spec lock` onları kilitler. Kodu yazan agent değiştirirse bu, incelemede en üstte görünür.
+- Mümkünse kuralı ayrı bir agent veya insan yazar.
+
+### 5.4 Kanıt raporu
+
+"Bitti" demek yetmez. Her teslim neyin denetlendiğini ve **neyin denetlenmediğini** yazar (tasarım örneği):
+
+```text
+order_total   derleme ok | rastgele 300 ok | fark 0 | özellik 2/2 | test gücü 14/15
+load_config   derleme ok | rastgele -     | fark ?  | özellik 0   | KANITSIZ: fs etkisi, test yok
+```
+
+Kanıtsız kod derlenir ama gizlenemez. Bir ekip isterse kanıtsız teslimi tümden kapatır.
+
+### 5.5 Hızı artıran mekanizmalar
+
+| Mekanizma | Nasıl hızlandırır | Dilden aldığı destek |
+|---|---|---|
+| Tek çağrıda düzenle + düzelt + denetle + test et (`apply`) | Tur azalır | Kesin otomatik düzeltmeler |
+| Bağlamı hazır vermek (`ctx`) | Arama turları azalır | İmza hata, etki ve erişim biçimini söyler |
+| Model yazarken denetlemeye başlamak | Bekleme model süresiyle örtüşür | Fonksiyon düzeyinde artımlı denetim |
+| Sonraki denetimi önden çalıştırmak | Bekleme gizlenir | Etkisiz kod güvenle önden çalışır |
+| Aynı anda birkaç aday denemek (`try`) | İlk doğru çözüm kazanır | Adaylar bellekte, birbirinden yalıtık |
+| Test sonucunu saklamak | Aynı iş tekrar edilmez | Saf fonksiyonun sonucu içerik özetine bağlıdır |
+| Belirlenimci testler | Kararsız test kovalanmaz | Saat ve rastgelelik etki olarak takılır |
+
+Çok aday denemenin sınırı seçimdir. CodeMonkeys'te on adayın en az biri görevlerin %69,8'ini çözmüş, doğru adayı seçebilen sistem ise %57,4'te kalmış [K29]. Denetim merdiveni güçlendikçe bu fark kapanabilir. Yani **doğruluk yatırımı aynı zamanda hız yatırımıdır.**
+
+### 5.6 Dil bunun için neden gerekli?
+
+| Özellik | Bugünkü dillerde | Yacel'de |
+|---|---|---|
+| Fonksiyonun saf olduğunu bilmek | Çoğu dilde tahmin | İmzada kesin |
+| Rastgele girdiyi güvenle çalıştırmak | Yan etki ve bellek hatası riski | Etki ve bellek güvenliği garantili |
+| Eski ve yeni sürümü yan yana koşmak | Paylaşılan durum karışabilir | Değer anlamı, ortak değiştirilebilir durum yok |
+| Aynı girdiye aynı sonuç | Saat, sıra ve rastgelelik sızar | Varsayılan |
+
+**[Varsayım]** Bu farkların ölçülebilir kazanç getirdiği Faz 3'te sınanacak.
 
 ---
 
@@ -179,21 +231,22 @@ Bu sıralamayı destekleyen kanıtlar:
 3. **Yerel akıl yürütme.** Bir fonksiyonu anlamak için imzasını ve gövdesini okumak yeter.
 4. **Tek yazılış.** Biçimlendirici derleyicinin parçasıdır. Aynı programın tek bir kanonik metni olur.
 5. **Her hata uygulanabilir olsun.** Kod, yer, neden ve mümkünse hazır düzeltme.
-6. **Her çıktının token bütçesi olsun.**
+6. **Her çıktı eksiksiz ama tekrarsız olsun.** Karar için gereken bilgi atılmaz, tekrar atılır.
 7. **Geliştirme ve yayın derlemesi aynı davransın.** Yalnız hız değişir.
 8. **Doğruluk ile hız ayrı yerde dursun.** Optimizasyon sonucu değiştiremesin.
-9. **Metin asıl kaynaktır.** `git`, `grep` ve insan incelemesi çalışmaya devam eder.
+9. **Yeşil ışık değil, kanıt.** Sistem neyin denetlenmediğini de söyler.
+10. **Metin asıl kaynaktır.** `git`, `grep` ve insan incelemesi çalışmaya devam eder.
 
 Bilerek **yapılmayacaklar**:
 
 | Yapılmayacak | Neden |
 |---|---|
-| JSON veya AST'yi kaynak biçimi yapmak | Token'ı artırır. 2024 modelleri JSON içinde daha kötü kod yazmış [K11]. Yeni modellerde etki küçülmüş olabilir |
-| Değişken adlarını kaldırmak | Adlar karıştırılınca çıktı tahmini 9,6–14,2 puan düşmüş [K12] |
-| Girintiyi anlamlı yapmak | Agent'ların parça düzenlemesini zorlaştırıyor [K13] |
+| JSON veya AST'yi kaynak biçimi yapmak | Metni uzatır, okumayı yavaşlatır. 2024 modelleri JSON içinde daha kötü kod yazmış [K7]. Yeni modellerde etki küçülmüş olabilir |
+| Değişken adlarını kaldırmak | Adlar karıştırılınca çıktı tahmini 9,6–14,2 puan düşmüş [K8] |
+| Girintiyi anlamlı yapmak | Agent'ların parça düzenlemesini zorlaştırıyor [K9] |
 | Makro, aşırı yükleme, örtük dönüşüm, kalıtım | Yerel akıl yürütmeyi bozuyor |
-| İçe aktarma takma adı, joker, yeniden dışa aktarma | `grep` ile bulunabilirliği bozuyor [K13] |
-| Kısıtlı üretime (constrained decoding) bağımlı olmak | Eksik bir kısıtlayıcı doğruluğu %81'e kadar düşürebiliyor [K14]. Ayrıca her API özel gramer sunmuyor |
+| İçe aktarma takma adı, joker, yeniden dışa aktarma | `grep` ile bulunabilirliği bozuyor [K9] |
+| Kısıtlı üretime (constrained decoding) bağımlı olmak | Eksik bir kısıtlayıcı doğruluğu %81'e kadar düşürebiliyor [K10]. Ayrıca her API özel gramer sunmuyor |
 
 ---
 
@@ -258,7 +311,7 @@ Sözdizimi kararları:
 
 ### 7.4 Bellek modeli
 
-Hedef: **hiç lifetime yazmadan bellek güvenliği.** Gerekçe, bellek ayrıntısının modelleri belirgin biçimde zorlaması. Aynı 77 algoritmada en iyi model Dafny'de %40,3, Rust tabanlı Verus'ta %24,7 başarmış, yazarlar farkı sistem düzeyi bellek kısıtlarına bağlıyor [K15].
+Hedef: **hiç lifetime yazmadan bellek güvenliği.** Gerekçe, bellek ayrıntısının modelleri belirgin biçimde zorlaması. Aynı 77 algoritmada en iyi model Dafny'de %40,3, Rust tabanlı Verus'ta %24,7 başarmış, yazarlar farkı sistem düzeyi bellek kısıtlarına bağlıyor [K11].
 
 **[Karar]** Dört katman, basitten özele:
 
@@ -310,7 +363,7 @@ impl Graph {
 
 **Döngü sızıntısı:** Değerler ağaç biçimlidir ve değişmez paylaşım döngü kuramaz. `Mutex` üzerinden kendini içerebilecek tipler derlemede reddedilir. Çöp toplayıcı gerekmez.
 
-**Dayanak:** Referans sayımı + yerinde yeniden kullanım, ağaç eklemede C++ `std::map`'e %10 yakın sonuç vermiş [K16]. Kuşaklı referans için yazarının ilk ölçümü %10,84, saf referans sayımı için yaklaşık %25 bedel [K17]. Yerel ölçümüm aynı sıralamayı verdi. Saklanamayan referansı Hylo da kullanıyor [K18].
+**Dayanak:** Referans sayımı + yerinde yeniden kullanım, ağaç eklemede C++ `std::map`'e %10 yakın sonuç vermiş [K12]. Kuşaklı referans için yazarının ilk ölçümü %10,84, saf referans sayımı için yaklaşık %25 bedel [K13]. Yerel ölçümüm aynı sıralamayı verdi. Saklanamayan referansı Hylo da kullanıyor [K14].
 
 ### 7.5 Eşzamanlılık
 
@@ -372,8 +425,9 @@ pub fn area(s: Shape) -> F64 {
 }
 ```
 
-- **Sözleşme isteğe bağlıdır.** Sırasıyla çalışma zamanı denetimi, otomatik özellik testi ve SMT kanıtı olarak kullanılır. Kanıtlanan sözleşme denetimi kaldırır, yani hız da kazandırır.
-- Zorunlu yapmıyorum. Vera ölçümünde sözleşmesini sağladığı halde yanlış olan programlar çıkmış (539'da 6) [K2]. Zayıf sözleşme yanlış güven verir.
+- **Örnek ve özellik beklenir, sözleşme isteğe bağlıdır.** Dışa açık bir fonksiyonda hiçbiri yoksa kod derlenir ama raporda KANITSIZ görünür.
+- Sözleşme sırasıyla çalışma zamanı denetimi, rastgele test ölçütü ve SMT kanıtı olarak kullanılır. Kanıtlanan sözleşme denetimi kaldırır, yani hız da kazandırır.
+- Sözleşmeyi zorunlu yapmıyorum. Vera ölçümünde sözleşmesini sağladığı halde yanlış olan programlar çıkmış (539'da 6), ikisinin sözleşmesi her şeye izin veriyormuş [K2]. Zorunluluk boş sözleşme yazdırır. Bunu test gücü denetimi yakalar.
 - **Testler kodun yanında durur** ve bağımlılık grafiğine dahildir. Yalnız etkilenenler koşar.
 - **`???` tipli boşluktur.** Program boşluğa kadar çalışır, derleyici beklenen tipi ve kapsamdaki adayları bildirir.
 
@@ -419,7 +473,7 @@ sched matmul for cpu.avx2 {
 - `deny alloc` ve `deny copy` performans sözleşmesidir, bozulursa derleme durur.
 - Kayan nokta toplamasında sıra değiştirmek sonucu etkiler. Bu izin zamanlamada değil, algoritmada açıkça verilir.
 
-**Dayanak:** ComPilot'ta hazır bir LLM, derleyici geri bildirimiyle zamanlama önererek özgün koda göre ortalama **2,66 kat**, beş denemenin en iyisiyle **3,54 kat** hızlanma sağlamış [K19]. Özete göre doğrudan kod yazdırmak %14–16 daha düşük kalmış, daha hızlı görünen çıktıların yaklaşık %17,6'sı da yanlış sonuç vermiş.
+**Dayanak:** ComPilot'ta hazır bir LLM, derleyici geri bildirimiyle zamanlama önererek özgün koda göre ortalama **2,66 kat**, beş denemenin en iyisiyle **3,54 kat** hızlanma sağlamış [K15]. Özete göre doğrudan kod yazdırmak %14–16 daha düşük kalmış, daha hızlı görünen çıktıların yaklaşık %17,6'sı da yanlış sonuç vermiş.
 
 ### 8.2 Bellek düzenini serbestçe değiştirmek
 
@@ -442,13 +496,13 @@ Kullanan kod değişmez. Yerel ölçümde bu tek değişiklik uygun döngüde 3 
 - Kalan sınır denetimleri ve onları kaldıracak sözleşme
 - Beklenmeyen kopyalar ve bellek ayırmalar
 
-Belirsiz uyarılar zararlı olabildiği için kesinlik şart. Küçük bir modelde derleyici notları vektörleştirme başarısını %0,80'den %2,68'e çıkarmış, muğlak notlar ise anlamı bozan düzenlemelere yol açmış [K20]. Mutlak oranlar düşük kaldığından bu kanıt zayıf.
+Belirsiz uyarılar zararlı olabildiği için kesinlik şart. Küçük bir modelde derleyici notları vektörleştirme başarısını %0,80'den %2,68'e çıkarmış, muğlak notlar ise anlamı bozan düzenlemelere yol açmış [K16]. Mutlak oranlar düşük kaldığından bu kanıt zayıf.
 
 `yacel tune` ise zamanlamaları süre bütçesi içinde kendisi arar, her adayı referans sonuçla karşılaştırır.
 
 ### 8.4 Güvenlik denetimlerini ucuzlatmak
 
-Sırayla: aralık çözümlemesiyle kaldırma, döngü dışına alma, sözleşmeyle kanıtlama. Taşma denetiminin en kötü durumu ölçümde 1,5 kat çıktığı için sıcak döngülerde aralık kanıtı ve açık `+%` önemli olacak. Google'ın üretimdeki C++ sınır denetimi ortalama %0,30 bedel getirmiş [K21]. O sayı tüm filonun ortalaması, sıkı döngülerin değil.
+Sırayla: aralık çözümlemesiyle kaldırma, döngü dışına alma, sözleşmeyle kanıtlama. Taşma denetiminin en kötü durumu ölçümde 1,5 kat çıktığı için sıcak döngülerde aralık kanıtı ve açık `+%` önemli olacak. Google'ın üretimdeki C++ sınır denetimi ortalama %0,30 bedel getirmiş [K17]. O sayı tüm filonun ortalaması, sıkı döngülerin değil.
 
 ### 8.5 Performans hedefleri
 
@@ -473,7 +527,11 @@ Tek ikili dosya `yacel`. Komut satırı ve MCP aynı işi yapar. Arka planda ç�
 |---|---|
 | `outline [yol]` | Gövdesiz imza ve tipler |
 | `ctx <sembol> --budget 2000` | Değişiklik için gereken en küçük bağlam: gövde, çağrılan imzalar, tipler, çağıranlar, testler. Bütçeye göre kırpar |
-| `apply` | Birden çok sembol düzenlemesi, otomatik düzeltme, denetim ve ilgili testler tek çağrıda. Hata varsa hiçbir şey yazılmaz veya `--keep` ile bırakılır |
+| `apply` | Birden çok sembol düzenlemesi ve 5.1'deki merdiven tek çağrıda. `--until <basamak>` ile kısaltılabilir. Hata varsa hiçbir şey yazılmaz veya `--keep` ile bırakılır |
+| `try <n aday>` | Adayları bellekte paralel dener, kanıtı en güçlü olanı önerir |
+| `diff-behavior` | Eski ve yeni sürümün davranış farkı |
+| `spec lock` | Örnek ve özellikleri kilitler |
+| `strength` | Test gücü denetimi |
 | `check [--fix]` | Tip, etki, sahiplik denetimi |
 | `test` | Yalnız etkilenen testler |
 | `refs`, `rename` | Anlamsal arama ve yeniden adlandırma |
@@ -496,7 +554,9 @@ E0502 shop.ycl:31:5 merge  `xs` aynı çağrıda hem mut hem okunuyor
 
 (Gerçek çıktı İngilizce olacak, örnek açıklama amaçlı çevrildi.)
 
+- Eksik `use` satırı `auto` düzeltmedir. İçe aktarma hatası agent'a hiç yansımaz.
 - `auto` anlamı koruyan düzeltmedir ve `--fix` ile sorulmadan uygulanır. `maybe` karar ister.
+- Çakışma hatasında iki taraf da konumuyla yazılır. Ayrıntılı hata daha iyi düzeltiliyor [K22], bu yüzden yalnız tekrar atılır.
 - Aynı kökten gelen hatalar gizlenir, sayıları yazılır.
 - Hata kodları sürümler arasında değişmez.
 - Program tüketicileri için `--json` var. Varsayılan sıkı metindir.
@@ -544,7 +604,7 @@ kaynak → kayıpsız sözdizim ağacı → ad çözümü → tip + etki → sah
 | Yayın arka ucu | LLVM | En yüksek çalışma hızı |
 | Hızlı yerel arka uç | Faz 4'te ölçülerek seçilecek | Aşağıda |
 
-Cranelift'i baştan seçmiyorum. Bir karşılaştırmada optimizasyonsuz LLVM'den yalnız %20–35 hızlı derlemiş, tek geçişli bir derleyici ise ondan 16 kat hızlı çıkmış [K22].
+Cranelift'i baştan seçmiyorum. Bir karşılaştırmada optimizasyonsuz LLVM'den yalnız %20–35 hızlı derlemiş, tek geçişli bir derleyici ise ondan 16 kat hızlı çıkmış [K18].
 
 C üretirken dikkat edilecekler: işaretli taşma için `__builtin_*_overflow`, `-fno-strict-aliasing` ve `mut` parametrelerin tekilliğinden türetilen `restrict`.
 
@@ -564,7 +624,8 @@ crates/ir          sahiplik IR, döngü IR, zamanlama
 crates/interp      yorumlayıcı
 crates/backend-c   C arka ucu
 crates/runtime     Pool, görevler, referans sayımı
-crates/agent       ctx, apply, tanı, MCP
+crates/verify      rastgele girdi, davranış farkı, test gücü, kanıt raporu
+crates/agent       ctx, apply, try, tanı, MCP
 crates/cli         yacel komutu
 std/               standart kütüphane (Yacel ile)
 spec/              gramer, çekirdek kart, uyumluluk testleri
@@ -579,7 +640,7 @@ bench/agent        agent ölçümleri
 - **Standart kütüphane geniş tutulur:** metin, koleksiyon, JSON, CSV, regex, tarih, dosya, HTTP istemci ve sunucu, komut satırı, günlük, test.
 - **C kütüphaneleri:** başlık dosyasından otomatik bağlama üretilir.
 - **Başka dilden çağırma:** Python ve Node için sarmalayıcı üretilir. İlk benimseme yolu tüm projeyi taşımak değil, mevcut projede bir modülü Yacel ile yazmak.
-- **Derlem:** Rust, Python ve TypeScript örnekleri Yacel'e çevrilir, özgün sürümle aynı sonucu verdiği sınanır ve açık lisansla yayımlanır. Kaynağı olmayan dillerde ek ön eğitim, ince ayardan daha çok iyileştirmiş [K7].
+- **Derlem:** Rust, Python ve TypeScript örnekleri Yacel'e çevrilir, özgün sürümle aynı sonucu verdiği sınanır ve açık lisansla yayımlanır. Kaynağı olmayan dillerde ek ön eğitim, ince ayardan daha çok iyileştirmiş [K6].
 - **Dil kararlı kalır.** Sık değişen dil hem belgeyi hem derlemi bozar. 1.0'a kadar her kırıcı değişiklik otomatik dönüştürücüyle gelir.
 
 ---
@@ -598,11 +659,11 @@ bench/agent        agent ölçümleri
 
 **Garanti edilmeyenler:** mantık hataları, kilitlenme, `Pool` içinde unutulan nesneler, derleyici hataları ve C kodundaki hatalar. Aynı tipteki başka bir havuzun `Id`'sini kullanmak bellek hatası değil ama mantık hatası olabilir.
 
-Beklenen kazanç için dış örnek: Android'de Rust kodunun bellek güvenliği açığı yoğunluğu C/C++'a göre yaklaşık 1000 kat düşük, büyük değişikliklerde geri alma oranı yaklaşık 4 kat az, inceleme süresi %25 kısa [K23]. Bunlar Google'ın kendi verileri.
+Beklenen kazanç için dış örnek: Android'de Rust kodunun bellek güvenliği açığı yoğunluğu C/C++'a göre yaklaşık 1000 kat düşük, büyük değişikliklerde geri alma oranı yaklaşık 4 kat az, inceleme süresi %25 kısa [K19]. Bunlar Google'ın kendi verileri.
 
 ### 12.2 Agent'a özgü riskler
 
-- **Uydurma paketler:** Bir çalışmada 16 model 205.474 farklı var olmayan paket adı üretmiş [K24]. `yacel add` yalnız kayıtlı, özeti sabitlenmiş paketi ekler, çok yeni veya az kullanılan adda onay ister.
+- **Uydurma paketler:** Bir çalışmada 16 model 205.474 farklı var olmayan paket adı üretmiş [K20]. `yacel add` yalnız kayıtlı, özeti sabitlenmiş paketi ekler, çok yeni veya az kullanılan adda onay ister.
 - **Kurulum betiği yok.** Derleme sırasında rastgele kod çalışmaz.
 - **Testler varsayılan olarak kum havuzunda** koşar, yalnızca bildirilen etkilere erişir.
 - **Yetki artışı görünür:** `review`, eklenen her etkiyi en üstte gösterir.
@@ -615,11 +676,12 @@ Takvim vermiyorum, çünkü ekip ve bütçe belli değil. Her faz bir **kapıyla
 
 ### Faz 0: Araçlar tek başına yeter mi?
 
-- Rust için `outline`, `ctx`, `apply` ve sıkı tanı sarmalayıcısı
+- Rust için `outline`, `ctx`, `apply` ve tekrarsız tanı sarmalayıcısı
+- Rust'ta yapılabildiği kadarıyla davranış farkı ve test gücü denetimi
 - `bench/agent` altyapısı ve 12 görevlik pilot, ardından 40 görevlik ölçüm
 - Kalan 76 agent dilini yerel hız ve zamanlama açısından tarama
 
-**Kapı 0:** Araçlı Rust, sade Rust'a göre çözülen görev başına maliyeti en az %15 düşürüyor.
+**Kapı 0:** Araçlı Rust, sade Rust'a göre doğru çözüme ulaşma süresini en az %20 kısaltıyor ve sessiz hata oranı artmıyor.
 **Geçmezse:** Araç tasarımı yanlıştır. Dile geçmeden düzeltilir.
 
 ### Faz 1: Modeller dili öğrenebiliyor mu?
@@ -640,12 +702,13 @@ Takvim vermiyorum, çünkü ekip ve bütçe belli değil. Her faz bir **kapıyla
 **Kapı 2:** 12 programda Rust'a göre en fazla 1,5 kat süre, 24 saatlik fuzz koşusunda sıfır bellek hatası.
 **Geçmezse:** Bellek modeli yeniden ele alınır.
 
-### Faz 3: Asıl soru, daha az çalışmayla daha çok iş
+### Faz 3: Asıl soru, daha hızlı ve daha hatasız mı?
 
-- Agent zincirinin tamamı, MCP, JSON, HTTP, dosya kütüphaneleri
+- Denetim merdiveninin 0–4 ve 6. basamakları, `try`, önden çalıştırma
+- MCP, JSON, HTTP ve dosya kütüphaneleri
 - Çok dosyalı 40+ görevde tam karşılaştırma
 
-**Kapı 3:** Çözülen görev başına maliyet, *aynı araçlara sahip en iyi rakip dilden* en az %25 düşük ve %95 güven aralığı sıfırı içermiyor.
+**Kapı 3:** *Aynı araçlara sahip en iyi rakip dile* göre sessiz hata oranı en az yarıya iniyor, doğru çözüme ulaşma süresi en az %25 kısalıyor. İki farkın da %95 güven aralığı sıfırı içermiyor.
 **Geçmezse:** Dilin araçların üstüne bir şey eklemediği anlaşılır. Kamuya açık sonuçla birlikte araçlara dönülür.
 
 ### Faz 4: Optimizasyon
@@ -680,20 +743,26 @@ Takvim vermiyorum, çünkü ekip ve bütçe belli değil. Her faz bir **kapıyla
 
 **Ölçüler:**
 
-- *Birincil:* çözülen görev başına dolar (başarısız koşuların bedeli dahil)
-- *İkincil:* çözme oranı, tur, girdi ve çıktı token'ı, süre, ilk derlemede başarı, düzeltme sonrası bozulan test
-- *Yalnız Faz 4:* üretilen kodun hızı
+| Ölçü | Tanım |
+|---|---|
+| **Sessiz hata oranı** (birincil) | Agent "bitti" dedi, gördüğü bütün denetimler geçti, ama gizli testler veya davranış karşılaştırması kaldı |
+| **Doğru çözüme ulaşma süresi** (birincil) | Duvar saati. Başarısız koşular üst sınır süreyle sayılır |
+| Çözme oranı | Gizli testleri geçen koşular |
+| Tur ve araç bekleme süresi | Sürenin nereye gittiği |
+| İlk denemede derlenme | Dilin öğrenilebilirliği |
+| Üretilen kodun hızı | Yalnız Faz 4 |
 
-**İstatistik:** Görev ve kol başına en az 5 koşu, görev ve model rastgele etki olarak karma model, eşikler önceden kayıtlı. Tekrarlar şart, çünkü aynı problemde en pahalı ve en ucuz başarılı koşu arasında ortalama 2,39 kat token farkı görülmüş [K3].
+Süre ölçümü adil olsun diye bütün kollar aynı modelle, aynı saatlerde ve karışık sırayla koşar. Model sunucusunun gecikmesi ayrıca kaydedilir.
 
-**Bütçe tahmini.** Yayımlanmış görev başı maliyetlerle (0,50 dolar [K4], 0,74 dolar [K3]):
+**İstatistik:** Görev ve kol başına en az 5 koşu, görev ve model rastgele etki olarak karma model, eşikler önceden kayıtlı. Kol başına 200 koşu, sessiz hatanın kabaca %20'den %10'a inmesini görmeye yeter (%80 güç, koşular bağımsız sayılırsa). Daha küçük farklar için görev sayısı artmalı. Kapı 3'teki "yarıya inme" eşiği bu yüzden seçildi.
 
-| Deney | Koşu | Tahmini tutar |
-|---|---|---|
-| Pilot: 12 görev × 4 kol × 3 tekrar | 144 | 73–107 dolar |
-| Tam: 40 görev × 4 kol × 5 tekrar | 800 | 403–592 dolar |
+**Deney bütçesi.** Yayımlanmış koşu başı ücretlerle (0,50 dolar [K4], 0,74 dolar [K3]), tek model için:
 
-Tutarlar tek model içindir ve SWE-bench görevlerinden alınmıştır. Her ek model ayrıca eklenir.
+| Deney | Kollar | Koşu | Tahmini tutar |
+|---|---|---|---|
+| Faz 0 pilot: 12 görev × 3 tekrar | R0, R1, T0 | 108 | 54–80 dolar |
+| Faz 0 tam: 40 görev × 5 tekrar | R0, R1, T0 | 600 | 302–444 dolar |
+| Faz 3: 40 görev × 5 tekrar | Altı kolun tamamı | 1.200 | 605–888 dolar |
 
 ---
 
@@ -708,6 +777,8 @@ Tutarlar tek model içindir ve SWE-bench görevlerinden alınmıştır. Her ek m
 | Kopya anlamı gizli yavaşlık getirir | Orta | Orta | Görünür `copy`, `deny copy`, `perf` |
 | Saklanamayan referans bazı tasarımları zorlaştırır | Orta | Orta | `Pool`/`Id`, aralık, Faz 2'de gerçek program yazımı |
 | Büyük projeler rakip çıkar | Yüksek | Orta | Açık ölçüm, hız ve zamanlama odağı |
+| Agent zayıf kural yazar, denetim yanlış güven verir | Yüksek | Yüksek | Test gücü denetimi, kural kilidi, KANITSIZ işareti |
+| Denetim merdiveni döngüyü yavaşlatır | Orta | Yüksek | Ucuz basamak önce, modelle eş zamanlı çalışma, 9.1'de basamak seçimi |
 | Kapsam büyümesi | Yüksek | Yüksek | Kapılar, SMT ve paket deposunun Faz 5'e bırakılması |
 
 ---
@@ -721,7 +792,8 @@ Tutarlar tek model içindir ve SWE-bench görevlerinden alınmıştır. Her ek m
 | Dilin adı | Yacel, 1.0'dan önce isim ve marka taraması |
 | Lisans | Apache-2.0 veya MIT |
 | İlk hedef alan | Sunucu tarafı araçlar ve hız gerektiren modüller. Arayüz ve gömülü sistem değil |
-| Faz 0 deney bütçesi | Pilot için tek model, en fazla 110 dolar |
+| Faz 0 deney bütçesi | Pilot için tek model, en fazla 80 dolar |
+| Kanıtsız kod | Varsayılan olarak uyarı, isteyen ekipte engel |
 | İnsan okunabilirliği | Korunsun. İnsan yazmasa da inceleyecek |
 
 ---
@@ -732,8 +804,8 @@ Tutarlar tek model içindir ve SWE-bench görevlerinden alınmıştır. Her ek m
 2. `crates/agent` içinde Rust için `outline` yaz. Hedef: beş kütüphanede kaynağın en fazla %17'si.
 3. `rustc` JSON çıktısını 9.2'deki biçime çeviren sarmalayıcıyı yaz.
 4. `ctx` için imza + çağrılan + çağıran + test toplayıcısını yaz.
-5. `apply` komutunu ve MCP sunucusunu ekle.
-6. `bench/agent` koşucusunu yaz: görev, kol, tekrar, token ve maliyet kaydı.
+5. `apply`, davranış farkı ve MCP sunucusunu ekle.
+6. `bench/agent` koşucusunu yaz: görev, kol, tekrar, süre dağılımı ve sessiz hata kaydı.
 7. 12 pilot görevi seç, gizli testlerini yaz, eşikleri kaydet.
 8. Pilotu koş ve Kapı 0 için ilk raporu çıkar.
 9. Ek A gramerinden elle yazılmış ayrıştırıcıya ve biçimlendiriciye başla.
@@ -860,20 +932,15 @@ COMMENT: /\/\/[^\n]*/
 
 Ortam: 4 çekirdekli Intel Xeon 2,60 GHz sanal makine, Linux, rustc 1.100.1, clang 18.1.3. Token sayımı `gpt-tokenizer` paketiyle, o200k_base. Başka modellerin tokenizer'ları farklı sonuç verir, oranlara bakılmalı.
 
-**B.1 Sözdizimi.** Üç fonksiyon: sipariş toplamı (tipli hatalarla), en sık kelimeler, bağımlılık sıralaması. Python, Rust ve Go sürümleri derlenip çalıştırıldı. Yacel sürümü yalnız ayrıştırıldı. cl100k ile sıralama aynı kaldı.
+**B.1 Denetim deneyi.** Altı Python fonksiyonu: sipariş toplamı, en sık kelimeler, bağımlılık sıralaması, ikili arama, aralık birleştirme, süre çözümleme. Otomatik üretilen 102 tek değişiklik: karşılaştırma, işleç, sabit ±1, koşul tersi, argüman veya demet sırası, silinen deyim. Rastgele denetimler fonksiyon başına 300 girdiyle, 1 saniye sınırıyla koştu. Eşdeğer değişiklikler elenmedi. Değişiklikler çoğunlukla değer düzeyinde olduğundan tip denetiminin payı gerçek agent hatalarına göre düşük çıkmış olabilir.
 
 **B.2 İmza oranı.** regex-automata 0.4.19, serde_json 1.0.158, hyper 1.13.1, clap_builder 4.6.10, tokio 1.55.1. `syn` ile gövdeler, testler ve ilk satır dışındaki belge yorumları çıkarıldı. Payda özgün kaynaktır ve yorumları, dosya içi testleri de içerir. Adında "test" geçen dosyalar iki tarafta da yok. Kütüphane bazında aralık %14,2–24,7.
 
 **B.3 Hız.** Her deney 9 koşunun en iyisi, program iki kez çalıştırıldı, tabloda iki koşunun aralığı var. Derleme: `-C opt-level=3 -C target-cpu=x86-64-v3`. Matris 320×320, toplama 4 milyon `i64`, histogram 8 milyon `u32`, graf 10 bin ve 4 milyon düğüm, düzen deneyi 64 baytlık 2 milyon kayıt. Bunlar mikro ölçümlerdir, gerçek uygulamada oranlar farklı olur.
 
-**B.4 Maliyet modeli.** `T` tur, `C0` başlangıç bağlamı, `d` tur başına yeni girdi, `o` tur başına çıktı:
+**B.4 Süre hesabı.** `süre = tur oranı × (0,65 + 0,35 / araç hızlanması)`. Paylar [K23]'nin SWE-bench Verified değerinden. Tur süresinin değişmediğini ve hiçbir işin örtüşmediğini varsayar.
 
-```text
-bağlam(t) = C0 + (t−1)·(d + o)
-maliyet   = 1·Σ bağlam(t) + 12,5·(C0 + T·d) + 50·T·o
-```
-
-Göreli fiyatlar (1 / 12,5 / 50) ve tur sayısı (39) [K3]'ten. Ayar sonucu `C0` = 4.000, `d` = 1.950, `o` = 410, toplam 2,00 milyon token ve %51/27/22 maliyet dağılımı (kaynakta %52/26/22). `C0` = 15.000 alınınca senaryolar en fazla 5 puan oynadı, başa baş noktaları değişmedi. Model, turların birbirine benzediğini ve bağlamın hiç kırpılmadığını varsayar.
+**B.5 Geri bildirim süresi.** regex-automata 0.4.19 kopyası, 66.034 satır. `src/util/search.rs` sonuna yorum satırı eklenip ölçüldü: `cargo check` üç koşuda 486–501 ms, `cargo build` 760–766 ms, tek modül testi iki koşuda 960–970 ms. Yorum eklemek en kolay durumdur, tip değiştiren düzenlemeler daha uzun sürer. İlk derlemeler 4–14 saniye.
 
 ---
 
@@ -885,23 +952,28 @@ Akademik kaynakların çoğu arXiv sürümünden okundu. "Özetten" notu olanlar
 - **[K2]** [VeraBench](https://github.com/aallan/vera-bench) ve [katalogdaki Vera sayfası](https://agentlanguages.dev/languages/vera.md)
 - **[K3]** [How Do AI Agents Spend Your Money?](https://arxiv.org/abs/2604.22750)
 - **[K4]** [SWE-Pruner](https://arxiv.org/abs/2601.16746)
-- **[K5]** [The Best Programming Language for Tokenmaxxing](https://arxiv.org/abs/2607.22807). Çözüm dosyası payı özetten
-- **[K6]** [zerolang deposu](https://github.com/vercel-labs/zerolang) ve [katalogdaki Zero sayfası](https://agentlanguages.dev/languages/zero.md)
-- **[K7]** [No Resource, No Benchmarks, No Problem?](https://arxiv.org/abs/2606.16827). Tablolar özetten
-- **[K8]** [From LLMs to Agents in Programming](https://arxiv.org/abs/2601.12146). Arama özetinden
-- **[K9]** [Type-Constrained Code Generation with Language Models](https://arxiv.org/abs/2504.09246), PLDI 2025. Arama özetinden
-- **[K10]** [Statically Contextualizing LLMs with Typed Holes](https://arxiv.org/abs/2409.00921), OOPSLA 2024. Arama özetinden
-- **[K11]** [LLMs are bad at returning code in JSON](https://aider.chat/2024/08/14/code-in-json.html), 2024. Arama özetinden
-- **[K12]** [When Names Disappear](https://arxiv.org/abs/2510.03178)
-- **[K13]** [A Language For Agents](https://lucumr.pocoo.org/2026/2/9/a-language-for-agents/), Armin Ronacher. Deneyime dayalı görüş yazısı
-- **[K14]** [When Constraints Backfire](https://arxiv.org/abs/2606.21619). Aynı çalışmada *eksiksiz* kısıtlayıcı %54'e kadar iyileştirmiş
-- **[K15]** [AlgoVeri](https://arxiv.org/abs/2602.09464), ICML 2026. Arama özetinden
-- **[K16]** [Perceus: Garbage Free Reference Counting with Reuse](https://www.microsoft.com/en-us/research/publication/perceus-garbage-free-reference-counting-with-reuse/). Arama özetinden
-- **[K17]** [Vale: Generational References](https://vale.dev/blog/generational-references). Yazarın kendi ölçümü, arama özetinden
-- **[K18]** [Native Implementation of Mutable Value Semantics](https://arxiv.org/abs/2106.12678), Hylo'nun dayandığı model. Arama özetinden
-- **[K19]** [Agentic Auto-Scheduling (ComPilot)](https://arxiv.org/abs/2511.00592), PACT 2025. Doğrudan kod karşılaştırması özetten
-- **[K20]** [AI Coding Agents Need Better Compiler Remarks](https://arxiv.org/abs/2604.13927). Tek model, 7B
-- **[K21]** [Retrofitting spatial safety](https://security.googleblog.com/2024/11/retrofitting-spatial-safety-to-hundreds.html), Google. Arama özetinden
-- **[K22]** [Compile-Time Analysis of Compiler Frameworks for Query Compilation](https://home.cit.tum.de/~engelke/pubs/2403-cgo.pdf), CGO 2024. Arama özetinden
-- **[K23]** [Rust in Android: move fast and fix things](https://blog.google/security/rust-in-android-move-fast-fix-things/), Google 2025. Arama özetinden
-- **[K24]** [We Have a Package for You!](https://www.usenix.org/conference/usenixsecurity25/presentation/spracklen), USENIX Security 2025. Arama özetinden
+- **[K5]** [zerolang deposu](https://github.com/vercel-labs/zerolang) ve [katalogdaki Zero sayfası](https://agentlanguages.dev/languages/zero.md)
+- **[K6]** [No Resource, No Benchmarks, No Problem?](https://arxiv.org/abs/2606.16827). Tablolar özetten
+- **[K7]** [LLMs are bad at returning code in JSON](https://aider.chat/2024/08/14/code-in-json.html), 2024. Arama özetinden
+- **[K8]** [When Names Disappear](https://arxiv.org/abs/2510.03178)
+- **[K9]** [A Language For Agents](https://lucumr.pocoo.org/2026/2/9/a-language-for-agents/), Armin Ronacher. Deneyime dayalı görüş yazısı
+- **[K10]** [When Constraints Backfire](https://arxiv.org/abs/2606.21619). Aynı çalışmada *eksiksiz* kısıtlayıcı %54'e kadar iyileştirmiş
+- **[K11]** [AlgoVeri](https://arxiv.org/abs/2602.09464), ICML 2026. Arama özetinden
+- **[K12]** [Perceus: Garbage Free Reference Counting with Reuse](https://www.microsoft.com/en-us/research/publication/perceus-garbage-free-reference-counting-with-reuse/). Arama özetinden
+- **[K13]** [Vale: Generational References](https://vale.dev/blog/generational-references). Yazarın kendi ölçümü, arama özetinden
+- **[K14]** [Native Implementation of Mutable Value Semantics](https://arxiv.org/abs/2106.12678), Hylo'nun dayandığı model. Arama özetinden
+- **[K15]** [Agentic Auto-Scheduling (ComPilot)](https://arxiv.org/abs/2511.00592), PACT 2025. Doğrudan kod karşılaştırması özetten
+- **[K16]** [AI Coding Agents Need Better Compiler Remarks](https://arxiv.org/abs/2604.13927). Tek model, 7B
+- **[K17]** [Retrofitting spatial safety](https://security.googleblog.com/2024/11/retrofitting-spatial-safety-to-hundreds.html), Google. Arama özetinden
+- **[K18]** [Compile-Time Analysis of Compiler Frameworks for Query Compilation](https://home.cit.tum.de/~engelke/pubs/2403-cgo.pdf), CGO 2024. Arama özetinden
+- **[K19]** [Rust in Android: move fast and fix things](https://blog.google/security/rust-in-android-move-fast-fix-things/), Google 2025. Arama özetinden
+- **[K20]** [We Have a Package for You!](https://www.usenix.org/conference/usenixsecurity25/presentation/spracklen), USENIX Security 2025. Arama özetinden
+- **[K21]** [Type errors cost our coding agents under one percent of their time](https://evilmartians.com/chronicles/type-errors-cost-our-coding-agents-under-one-percent-of-their-time), Evil Martians 2026. Kıyaslamalar projelerle dilleri karıştırıyor, kendi deneyleri küçük
+- **[K22]** [Type-Error Ablation and AI Coding Agents](https://arxiv.org/abs/2606.01522), Krishnamurthi ve Flatt. Tek dil, küçük programlar
+- **[K23]** [TomasuLLM](https://arxiv.org/abs/2609.38201). Süre payları özetten
+- **[K24]** [Are "Solved Issues" in SWE-bench Really Solved Correctly?](https://arxiv.org/abs/2503.15223), ICSE 2026. Arama özetinden. Elle incelenen farklı yamaların %28,6'sı kesin yanlış bulunmuş
+- **[K25]** [PGS (Property-Generated Solver)](https://arxiv.org/abs/2506.18315)
+- **[K26]** [LLM-Generated Property-Based Tests in Exploring Edge Cases](https://arxiv.org/abs/2510.25297). Yalnız 16 problem
+- **[K27]** [Unreliable in Practice?](https://arxiv.org/abs/2608.00661). Dağılımlar özetten, mantık hataları kapsam dışı
+- **[K28]** [Agents Are Systems, Not Models](https://arxiv.org/abs/2610.01618). Süre payı özetten
+- **[K29]** [CodeMonkeys](https://arxiv.org/abs/2501.14723). Arama özetinden
