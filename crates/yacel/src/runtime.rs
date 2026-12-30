@@ -387,6 +387,7 @@ pub struct T {
     output: String,
     called: bool,
     dry: bool,
+    out: Option<std::fs::File>,
 }
 impl T {
     pub fn input(&mut self, name: &str, v: &(impl Show + ?Sized)) {
@@ -398,6 +399,8 @@ impl T {
     pub fn call(&mut self) {
         // A dry run only reports which input made an earlier run hang or abort.
         if self.dry { std::panic!() }
+        // Tells slow code under test from input that takes forever to make.
+        if let Some(o) = &mut self.out { let _ = o.write_all(b"C\n"); }
         self.called = true
     }
     pub fn output(&mut self, v: &(impl Show + ?Sized)) { v.show(&mut self.output) }
@@ -426,11 +429,14 @@ pub fn drive(ints: &'static [i128], strs: &'static [&'static str], seeds: &'stat
     std::panic::set_hook(Box::new(|_| {}));
     let skip = std::env::var("YACEL_SKIP").unwrap_or_default();
     let skip: Vec<u64> = skip.split(',').filter_map(|s| s.parse().ok()).collect();
+    // Slow functions get fewer inputs. The report says how many.
+    let (start, limit) = (std::time::Instant::now(), std::time::Duration::from_millis(num("YACEL_MS", u64::MAX)));
     for i in num("YACEL_FROM", 0)..num("YACEL_N", 1000) {
         if skip.contains(&i) { continue }
+        if start.elapsed() > limit { break }
         let _ = out.write_all(format!("S\t{i}\n").as_bytes());
         let mut r = R { s: i.wrapping_mul(0xD134_2543_DE82_EF95), depth: 0, ints, strs, seeds, texts: Vec::new(), nums: Vec::new() };
-        let mut t = T { dry, ..T::default() };
+        let mut t = T { dry, out: out.try_clone().ok(), ..T::default() };
         let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(&mut r, &mut t)));
         let kind = match res {
             Ok(()) => 'O',

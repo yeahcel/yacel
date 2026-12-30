@@ -15,6 +15,8 @@ pub enum Outcome {
     Panic(String),
     Hang,
     Abort,
+    /// Not a result: making the input already ran forever or ended the process.
+    Unbuilt,
 }
 
 #[derive(Clone, Debug)]
@@ -31,12 +33,13 @@ impl Outcome {
         match self {
             Outcome::Value(v) => cut(v, 200),
             Outcome::Panic(m) => format!("panic: {}", cut(m, 150)),
+            Outcome::Unbuilt => "no input".into(),
             Outcome::Hang => "no result (runs forever or very slowly)".into(),
             Outcome::Abort => "process abort (stack overflow or over 1 GiB of memory)".into(),
         }
     }
     fn ends_process(&self) -> bool {
-        matches!(self, Outcome::Hang | Outcome::Abort)
+        matches!(self, Outcome::Hang | Outcome::Abort | Outcome::Unbuilt)
     }
     /// Panic texts often contain incidental details, so two panics count as the same behaviour.
     pub fn same(&self, o: &Outcome) -> bool {
@@ -68,6 +71,8 @@ pub fn parallel<T: Sync, U: Send>(items: &[T], jobs: usize, f: impl Fn(&T) -> U 
 }
 
 const STALL: Duration = Duration::from_secs(2);
+/// Time for all inputs of one function in one run. Most need a few milliseconds.
+const PER_RUN: Duration = Duration::from_secs(2);
 /// How long an input may take that only one version finished in time.
 const SECOND_CHANCE: Duration = Duration::from_secs(10);
 /// After this many hangs or aborts the remaining inputs are left untested.
@@ -82,7 +87,9 @@ pub fn probe(c: &Copy, fid: Fid, n: u64, mutant: Option<u32>, known: Option<&Tra
     let skip: Vec<String> = bad.iter().map(|b| b.0.to_string()).collect();
     // Input numbers after the last tested one were never reached the first time either.
     let n = if bad.len() >= MAX_BAD { bad.iter().map(|b| b.0 + 1).max().unwrap_or(n) } else { n };
-    let once = |from: u64, to: u64, dry: bool| start(c, p, from..to, dry, mutant, &skip.join(","), STALL, scratch);
+    // Where one version finishes, `confirm` later gives the other more time.
+    let stall = if mutant.is_some() { STALL } else { STALL / 2 };
+    let once = |from: u64, to: u64, dry: bool| start(c, p, from..to, dry, mutant, &skip.join(","), if dry { STALL / 2 } else { stall }, scratch);
     let mut from = 0;
     // A hang or abort ends the process; go on after the input that caused it. For a deliberate
     // fault the first one is proof enough.
@@ -90,12 +97,15 @@ pub fn probe(c: &Copy, fid: Fid, n: u64, mutant: Option<u32>, known: Option<&Tra
         let (exit, text) = once(from, n, false);
         let (last, done) = parse(&text, &mut trace);
         let Some(bad) = last.filter(|_| !done) else { break };
-        let (_, dry) = once(bad, bad + 1, true);
-        let input = dry.lines().find_map(|l| l.strip_prefix("G\t")).and_then(|l| l.split('\t').nth(1)).unwrap_or_default();
-        if !input.is_empty() {
-            let outcome = if exit == Exit::TimedOut { Outcome::Hang } else { Outcome::Abort };
-            trace.insert(bad, Seen { input: input.into(), outcome });
-        }
+        let called = text.lines().last() == Some("C");
+        let dry = if called { once(bad, bad + 1, true).1 } else { String::new() };
+        let input = dry.lines().find_map(|l| l.strip_prefix("G\t")).and_then(|l| l.split('\t').nth(1));
+        let outcome = match exit {
+            _ if input.is_none() => Outcome::Unbuilt,
+            Exit::TimedOut => Outcome::Hang,
+            _ => Outcome::Abort,
+        };
+        trace.insert(bad, Seen { input: input.unwrap_or_default().into(), outcome });
         from = bad + 1;
     }
     let _ = std::fs::remove_file(scratch);
@@ -113,6 +123,7 @@ fn start(c: &Copy, p: &Probe, inputs: Range<u64>, dry: bool, mutant: Option<u32>
         ("YACEL_N", inputs.end.to_string()),
         ("YACEL_DRY", (dry as u8).to_string()),
         ("YACEL_SKIP", skip.to_string()),
+        ("YACEL_MS", PER_RUN.as_millis().to_string()),
     ];
     env.extend(mutant.map(|m| ("YACEL_MUTANT", m.to_string())));
     let (mut size, mut moved) = (0, Instant::now());
@@ -150,8 +161,8 @@ fn parse(text: &str, trace: &mut Trace) -> (Option<u64>, bool) {
 /// Otherwise a merely slow function would look changed whenever the machine is busy.
 pub fn confirm(c: &Copy, fid: Fid, trace: &mut Trace, other: &Trace, scratch: &Path) {
     let Some(p) = c.probes.get(&fid) else { return };
-    let ends = |t: &Trace, i: &u64| t.get(i).is_some_and(|s| s.outcome != Outcome::Hang);
-    let doubt: Vec<u64> = trace.keys().filter(|i| !ends(trace, i) && ends(other, i)).copied().collect();
+    let ends = |t: &Trace, i: &u64| t.get(i).is_some_and(|s| !matches!(s.outcome, Outcome::Hang | Outcome::Unbuilt));
+    let doubt: Vec<u64> = trace.iter().filter(|(i, s)| s.outcome == Outcome::Hang && ends(other, i)).map(|(i, _)| *i).collect();
     for i in doubt {
         let (_, text) = start(c, p, i..i + 1, false, None, "", SECOND_CHANCE, scratch);
         parse(&text, trace);
@@ -176,10 +187,26 @@ pub struct Compared {
     pub examples: Vec<(usize, Example)>,
 }
 
+fn built(s: &Seen) -> bool {
+    s.outcome != Outcome::Unbuilt
+}
+
+/// No input could be made.
+pub fn is_empty(t: &Trace) -> bool {
+    !t.values().any(built)
+}
+
+/// The inputs that cannot be made, so that no further run waits for them.
+pub fn unbuilt(t: &Trace) -> Trace {
+    t.iter().filter(|(_, s)| !built(s)).map(|(i, s)| (*i, s.clone())).collect()
+}
+
 /// Keeps the inputs that gave the same result in two separate runs, and counts the others.
 pub fn settle(a: Trace, b: &Trace) -> (Trace, usize) {
-    let all = a.len();
-    let keep: Trace = a.into_iter().filter(|(i, x)| b.get(i).is_some_and(|y| y.input == x.input && y.outcome.same(&x.outcome))).collect();
+    // The second run may have been too slow to get as far.
+    let both: Trace = a.into_iter().filter(|(i, _)| b.contains_key(i)).collect();
+    let all = both.len();
+    let keep: Trace = both.into_iter().filter(|(i, x)| b.get(i).is_some_and(|y| y.input == x.input && y.outcome.same(&x.outcome))).collect();
     let lost = all - keep.len();
     (keep, lost)
 }
@@ -191,10 +218,10 @@ pub fn compare(a: &Trace, b: &Trace) -> Compared {
         Outcome::Value(v) => 1 + v.starts_with("Err(") as u8 + 2 * (v == "None") as u8,
         Outcome::Panic(_) => 5,
         Outcome::Hang => 6,
-        Outcome::Abort => 7,
+        Outcome::Abort | Outcome::Unbuilt => 7,
     };
     for (i, x) in a {
-        let Some(y) = b.get(i).filter(|y| y.input == x.input) else { continue };
+        let Some(y) = b.get(i).filter(|y| y.input == x.input && built(x) && built(y)) else { continue };
         inputs += 1;
         hidden += matches!(&y.outcome, Outcome::Value(v) if v.contains(crate::gen::HIDDEN)) as usize;
         if !x.outcome.same(&y.outcome) {

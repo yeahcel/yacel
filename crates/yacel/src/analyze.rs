@@ -309,9 +309,12 @@ pub fn analyze(repo: &Repo, pkg: &Package, base: Option<&Path>, o: &Opts) -> Res
         }
     } else {
         for q in &o.names {
+            // A plain word may name a function as well as a folder. The function comes first.
+            let path = format!("/{}/", q.replace('\\', "/").trim_start_matches("./").trim_matches('/'));
+            let is_path = q.contains(['/', '\\']) || q.ends_with(".rs") || new.iter().all(|s| s.krate.find_funcs(q).is_empty());
             for (t, s) in new.iter().enumerate() {
                 let k = &s.krate;
-                let in_file = |rel: &str| q.ends_with(".rs") && rel.ends_with(q.as_str()) || q.ends_with('/') && rel.contains(q.as_str());
+                let in_file = |rel: &str| is_path && format!("/{rel}/").contains(&path);
                 let by_file = (0..k.funcs.len()).filter(|&i| in_file(&k.file_of(&k.funcs[i]).rel));
                 for i in k.find_funcs(q).into_iter().chain(by_file).filter(|&i| !k.funcs[i].is_test) {
                     if !todo.iter().any(|x| x.0 == (t, i)) {
@@ -415,19 +418,19 @@ pub fn analyze(repo: &Repo, pkg: &Package, base: Option<&Path>, o: &Opts) -> Res
     };
     let serial = AtomicU32::new(0);
     let scratch = || -> PathBuf { repo.work.join(format!("out.{}", serial.fetch_add(1, Ordering::Relaxed))) };
-    let observe = |c: &Copy, f: Fid| {
-        let one = run::probe(c, f, o.inputs, None, None, &scratch());
+    let observe = |c: &Copy, f: Fid, known: Option<&Trace>| {
+        let one = run::probe(c, f, o.inputs, None, known, &scratch());
         let two = run::probe(c, f, o.inputs, None, Some(&one), &scratch());
         run::settle(one, &two)
     };
     let probed: Vec<Fid> = now.iter().flat_map(|c| c.probes.keys().copied()).collect();
     let mut traces: HashMap<Fid, (Trace, usize)> = match &now {
-        Some(c) => probed.iter().copied().zip(run::parallel(&probed, o.jobs, |f| observe(c, *f))).collect(),
+        Some(c) => probed.iter().copied().zip(run::parallel(&probed, o.jobs, |f| observe(c, *f, None))).collect(),
         None => HashMap::new(),
     };
     let both: Vec<(Fid, Fid)> = pairs.iter().map(|(a, b)| (*a, *b)).collect();
     let mut earlier: HashMap<Fid, (Trace, usize)> = match &was {
-        Ok(Some(c)) => both.iter().map(|p| p.0).zip(run::parallel(&both, o.jobs, |p| observe(c, p.1))).collect(),
+        Ok(Some(c)) => both.iter().map(|p| p.0).zip(run::parallel(&both, o.jobs, |p| observe(c, p.1, traces.get(&p.0).map(|t| run::unbuilt(&t.0)).as_ref()))).collect(),
         _ => HashMap::new(),
     };
     if let (Some(n), Ok(Some(w))) = (&now, &was) {
@@ -468,7 +471,7 @@ pub fn analyze(repo: &Repo, pkg: &Package, base: Option<&Path>, o: &Opts) -> Res
             if d.cmp.inputs == 0 {
                 return Err(match () {
                     _ if d.unstable != (0, 0) => "gives a different result on every run".into(),
-                    _ if a.0.is_empty() && b.0.is_empty() => "no valid input could be generated".to_string(),
+                    _ if run::is_empty(&a.0) && run::is_empty(&b.0) => "no valid input could be generated".to_string(),
                     _ => "the versions build different inputs, because a type or constructor changed".into(),
                 });
             }
@@ -478,12 +481,12 @@ pub fn analyze(repo: &Repo, pkg: &Package, base: Option<&Path>, o: &Opts) -> Res
             if let Some(e) = &reason {
                 return Err(e.clone());
             }
-            let t = traces.get(&f).map(|t| &t.0).filter(|t| !t.is_empty()).ok_or("no valid input could be generated")?;
-            let bad = |s: &&run::Seen| !matches!(s.outcome, Outcome::Value(_));
+            let t = traces.get(&f).map(|t| &t.0).filter(|t| !run::is_empty(t)).ok_or("no valid input could be generated")?;
+            let bad = |s: &&run::Seen| !matches!(s.outcome, Outcome::Value(_) | Outcome::Unbuilt);
             let mut kinds: BTreeMap<String, Vec<&run::Seen>> = BTreeMap::new();
             t.values().filter(bad).for_each(|s| kinds.entry(s.outcome.show().chars().filter(|c| !c.is_numeric()).collect()).or_default().push(s));
             let ex = kinds.into_values().filter_map(|v| v.into_iter().min_by_key(|s| s.input.len()));
-            Ok((t.len(), ex.map(|s| Example { input: s.input.clone(), was: s.outcome.clone(), now: s.outcome.clone() }).collect()))
+            Ok((t.len() - run::unbuilt(t).len(), ex.map(|s| Example { input: s.input.clone(), was: s.outcome.clone(), now: s.outcome.clone() }).collect()))
         });
         let strength = match (no_break.remove(&f), strong.remove(&f)) {
             (Some(e), _) => Some(Err(e)),
@@ -586,7 +589,7 @@ fn strength(
             }
         }
         let f = (*t, m.func);
-        let normal = traces.get(&f).filter(|t| !t.0.is_empty());
+        let normal = traces.get(&f).filter(|t| !run::is_empty(&t.0));
         let d = normal.map(|n| run::compare(&n.0, &run::probe(c, f, o.inputs, Some(m.id), Some(&n.0), &scratch())));
         let silent = d.as_ref().is_some_and(|d| d.differ == 0 && d.inputs >= 100);
         let witness = d.and_then(|d| d.examples.into_iter().map(|e| e.1).min_by_key(|e| e.input.len()));

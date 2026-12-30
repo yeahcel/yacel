@@ -271,10 +271,13 @@ pub fn ext(p: impl AsRef<Path>) -> bool { p.as_ref().extension().is_some() }
 }
 "#,
     );
-    let (code, out) = p.yacel(&["diff", "src/"]);
-    assert_eq!(code, 0, "{out}");
-    assert!(!out.contains("NOT COMPARED"), "{out}");
-    assert_eq!(out.matches("same on").count(), 9, "{out}");
+    // A file or folder stands for everything in it.
+    for name in ["src", "./src/", "lib.rs"] {
+        let (code, out) = p.yacel(&["diff", name]);
+        assert_eq!(code, 0, "{out}");
+        assert!(!out.contains("NOT COMPARED"), "{out}");
+        assert_eq!(out.matches("same on").count(), 9, "{name}: {out}");
+    }
     // Changes that no comparison can show are named.
     p.edit("{ () => { 1 } }", "{ () => { 2 } }");
     p.edit("elsewhere() -> u8 { 1 }", "elsewhere() -> u8 { 3 }");
