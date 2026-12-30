@@ -2,7 +2,7 @@
 
 - **Çalışma adı:** Yacel (dosya uzantısı `.ycl`). Depo adından geldi, değiştirilebilir.
 - **Tarih:** 30 Aralık 2026
-- **Durum:** Plan. Derleyici henüz yok. Bu belgedeki dil örnekleri yalnızca sözdizimi açısından sınandı.
+- **Durum:** Faz 0 aracının ilk sürümü çalışıyor (`crates/yacel`, kullanımı README'de, ölçümleri Ek B.5'te). Agent deneyi henüz yapılmadı. Derleyici henüz yok. Bu belgedeki dil örnekleri yalnızca sözdizimi açısından sınandı.
 
 Metindeki iddiaların dayanağı şöyle işaretli:
 
@@ -681,6 +681,8 @@ Takvim vermiyorum, çünkü ekip ve bütçe belli değil. Her faz bir **kapıyla
 - `bench/agent` altyapısı ve 12 görevlik pilot, ardından 40 görevlik ölçüm
 - Kalan 76 agent dilini yerel hız ve zamanlama açısından tarama
 
+**Durum:** Hazır olanlar `outline`, `check`, `diff`, `strength` ve hepsini birleştiren `verify`. Kalanlar `ctx`, `apply`, MCP sunucusu ve deney altyapısı. Kapı 0 henüz ölçülmedi.
+
 **Kapı 0:** Araçlı Rust, sade Rust'a göre doğru çözüme ulaşma süresini en az %20 kısaltıyor ve sessiz hata oranı artmıyor.
 **Geçmezse:** Araç tasarımı yanlıştır. Dile geçmeden düzeltilir.
 
@@ -800,11 +802,11 @@ Süre ölçümü adil olsun diye bütün kollar aynı modelle, aynı saatlerde v
 
 ## 17. İlk işler
 
-1. Cargo çalışma alanını ve CI'ı kur.
-2. `crates/agent` içinde Rust için `outline` yaz. Hedef: beş kütüphanede kaynağın en fazla %17'si.
-3. `rustc` JSON çıktısını 9.2'deki biçime çeviren sarmalayıcıyı yaz.
+1. ~~Cargo çalışma alanını ve CI'ı kur.~~ Bitti. Faz 0 aracı tek pakette, `crates/yacel`. Bölmek ancak derleyici başlayınca anlamlı.
+2. ~~Rust için `outline` yaz. Hedef: beş kütüphanede kaynağın en fazla %17'si.~~ Bitti, %12,8.
+3. ~~`rustc` JSON çıktısını 9.2'deki biçime çeviren sarmalayıcıyı yaz.~~ Bitti (`check`).
 4. `ctx` için imza + çağrılan + çağıran + test toplayıcısını yaz.
-5. `apply`, davranış farkı ve MCP sunucusunu ekle.
+5. `apply` ve MCP sunucusunu ekle. Davranış farkı (`diff`) ve test gücü (`strength`) bitti.
 6. `bench/agent` koşucusunu yaz: görev, kol, tekrar, süre dağılımı ve sessiz hata kaydı.
 7. 12 pilot görevi seç, gizli testlerini yaz, eşikleri kaydet.
 8. Pilotu koş ve Kapı 0 için ilk raporu çıkar.
@@ -941,6 +943,32 @@ Ortam: 4 çekirdekli Intel Xeon 2,60 GHz sanal makine, Linux, rustc 1.100.1, cla
 **B.4 Süre hesabı.** `süre = tur oranı × (0,65 + 0,35 / araç hızlanması)`. Paylar [K23]'nin SWE-bench Verified değerinden. Tur süresinin değişmediğini ve hiçbir işin örtüşmediğini varsayar.
 
 **B.5 Geri bildirim süresi.** regex-automata 0.4.19 kopyası, 66.034 satır. `src/util/search.rs` sonuna yorum satırı eklenip ölçüldü: `cargo check` üç koşuda 486–501 ms, `cargo build` 760–766 ms, tek modül testi iki koşuda 960–970 ms. Yorum eklemek en kolay durumdur, tip değiştiren düzenlemeler daha uzun sürer. İlk derlemeler 4–14 saniye.
+
+### B.5 Faz 0 aracının ilk ölçümleri
+
+30 Aralık 2026, Rust 1.100.1, 4 çekirdek, fonksiyon başına 1.000 girdi. Kod `crates/yacel`.
+
+**Yöntem.** crates.io'dan 20 gerçek kütüphane alındı: strsim, heck, semver, humantime, textwrap, hex, shlex, percent-encoding, unicode-width, roman, bytesize, Inflector, fuzzy-matcher, glob, wildmatch, numfmt, base32, smawk, human_format, parse_duration.
+
+- **Yanlış alarm:** Her kütüphane kendisiyle karşılaştırıldı. Bildirilen her fark yanlış alarmdır.
+- **Yakalama:** Kod bilerek bozuldu. Kütüphanenin kendi testlerinin yakaladığı, yani gerçekten hatalı olduğu bilinen bozmalar seçildi. Sonra `diff`'in test çalıştırmadan aynı bozmayı görüp görmediğine bakıldı.
+
+| Ölçü | Sonuç |
+|---|---|
+| Karşılaştırılabilen fonksiyon | 573 / 735 (%78). Kalanı nedeniyle birlikte `NOT COMPARED` yazılır |
+| Yanlış alarm | 0 / 573 |
+| Yakalama, üretecin ayarlandığı 9 kütüphane | 449 / 494 (%90,9) |
+| Yakalama, yakalama ayarında kullanılmayan 9 kütüphane | 668 / 733 (%91,1) |
+| `outline` boyutu, beş büyük kütüphane | 2,06 milyon token'ın %12,8'i (%7,7–17,5) |
+
+**Sınırları:**
+
+- Yakalama oranı yalnızca karşılaştırılabilen fonksiyonları sayar.
+- Süre sınırı yüzünden bozmaların bir bölümü denenmedi. Denenenler rastgele seçildi.
+- Girdi üreteci testlerdeki örnek değerleri de kullanır, bozmalar da testlerin yakaladıklarıdır. Bu, oranı yukarı çeker. Test değerleri kullanılmadan önceki ilk ölçüm 489 / 590 (%83) idi.
+- Bozmalar tek noktalıdır. Agent'ların yaptığı hatalar daha karmaşık olabilir.
+- Kütüphaneler küçük ve çoğunlukla saf hesap yapıyor. Dosya, ağ ve `async` ağırlıklı uygulamalarda karşılaştırılabilen oran daha düşük olur.
+- Bunların hiçbiri agent'ın daha hızlı veya daha hatasız çalıştığını göstermez. O sorunun yanıtı Kapı 0 deneyidir.
 
 ---
 
