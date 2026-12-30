@@ -1,10 +1,12 @@
 //! Behaviour differences and test strength for one package.
 
 use crate::copy::{self, Copy, Failure, Fid, Source, Want};
+use crate::cfg::Cfg;
 use crate::effects;
 use crate::index::Krate;
 use crate::mutate::{self, Mutant};
-use crate::project::{self, Exit, Package, Repo};
+use crate::project::{self, Exit, Kind, Package, Repo, Target};
+use crate::purity;
 use crate::run::{self, Compared, Example, Outcome, Trace};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -76,10 +78,43 @@ pub struct Report {
     pub notes: Vec<String>,
 }
 
-pub fn load(root: &Path, pkg: &Package, pure: &HashSet<String>) -> Result<Vec<Source>, String> {
+/// What a build on this machine looks like. The default is not to look, which keeps all code.
+#[derive(Default)]
+pub struct Setting {
+    cfg: Option<Cfg>,
+    deps: purity::Deps,
+}
+
+impl Setting {
+    fn read(repo: &Repo, pkg: &Package, base: Option<&Path>, pure: &HashSet<String>) -> Setting {
+        let mut cfg = Cfg::host(&repo.root.join(&pkg.dir));
+        let roots: Vec<&Path> = std::iter::once(repo.root.as_path()).chain(base).collect();
+        let mut deps = purity::deps(repo, pkg, &cfg, &roots, &|name| pure.contains(name) || effects::known_pure(name));
+        deps.pure.extend(pure.iter().cloned());
+        cfg.features = deps.features.clone();
+        // Without the list of features, conditions on them cannot be evaluated.
+        Setting { cfg: deps.known.then_some(cfg), deps }
+    }
+}
+
+pub fn load(root: &Path, pkg: &Package, set: &Setting) -> Result<Vec<Source>, String> {
     let mut out: Vec<Source> = vec![];
+    let clean = |t: &Target| {
+        let e = set.cfg.as_ref().map(|c| purity::effect(&root.join(&t.entry), c));
+        if std::env::var_os("YACEL_VERBOSE").is_some() {
+            eprintln!("yacel: {}: dependencies pure: {}, own code: {e:?}", t.entry, set.deps.all);
+        }
+        set.deps.all && e == Some(None)
+    };
+    let lib = pkg.targets.iter().find(|t| t.kind == Kind::Lib);
+    let (lib_clean, mut pure) = (lib.is_none_or(clean), set.deps.pure.clone());
+    if lib_clean {
+        pure.insert(pkg.name.replace('-', "_"));
+    }
     for t in pkg.targets.iter().filter(|t| root.join(&t.entry).is_file()) {
-        out.push(Source { kind: t.kind.clone(), krate: Krate::load(root, &t.entry, pkg.deps.clone(), pure.clone())? });
+        let mut krate = Krate::load(root, &t.entry, pkg.deps.clone(), pure.clone(), set.cfg.clone())?;
+        krate.contained = lib_clean && (t.kind == Kind::Lib || clean(t));
+        out.push(Source { kind: t.kind.clone(), krate });
     }
     Ok(out)
 }
@@ -133,6 +168,17 @@ fn changed(new: &[Source], old: &[Source]) -> Changed {
                 },
             };
             c.fns.push(((t, i), change));
+        }
+        // A change must never go unmentioned, even where no function here can show its effect.
+        for v in n.values.iter().filter(|v| names.contains(v.name.as_str()) && before.get(v.id.as_str()) != Some(&v.norm.as_str())) {
+            if !o.modules.is_empty() && !n.funcs.iter().any(|f| !f.is_test && f.mentions.contains(&v.name)) {
+                let f = &n.files[n.modules[v.module].file];
+                c.notes.push(format!("NOT VERIFIED  {} {}:{}  changed, but no function here uses it", v.head, f.rel, f.pos(v.at).0));
+            }
+        }
+        let known: HashSet<&str> = o.skipped.iter().map(|s| s.1.as_str()).collect();
+        for (at, _) in n.skipped.iter().filter(|s| !o.modules.is_empty() && !known.contains(s.1.as_str())) {
+            c.notes.push(format!("NOT VERIFIED  {at}  changed, but this code is not compiled on this machine"));
         }
         let ids: HashSet<&str> = n.funcs.iter().map(|f| f.id.as_str()).collect();
         for f in o.funcs.iter().filter(|f| !f.is_test && !ids.contains(f.id.as_str())) {
@@ -221,8 +267,9 @@ fn test_changes(new: &BTreeMap<String, TestFn>, old: &BTreeMap<String, TestFn>) 
 
 pub fn analyze(repo: &Repo, pkg: &Package, base: Option<&Path>, o: &Opts) -> Result<Report, Failure> {
     let tool = Failure::Tool;
-    let new = load(&repo.root, pkg, &o.pure).map_err(tool)?;
-    let old = base.map_or(Ok(vec![]), |b| load(b, pkg, &o.pure)).map_err(tool)?;
+    let set = Setting::read(repo, pkg, base, &o.pure);
+    let new = load(&repo.root, pkg, &set).map_err(tool)?;
+    let old = base.map_or(Ok(vec![]), |b| load(b, pkg, &set)).map_err(tool)?;
     let mut report = Report::default();
     report.notes.extend(new.iter().flat_map(|s| &s.krate.warnings).map(|w| format!("NOT VERIFIED  {w}")));
 
@@ -359,7 +406,10 @@ pub fn analyze(repo: &Repo, pkg: &Package, base: Option<&Path>, o: &Opts) -> Res
         Some(b) => match build(b, "old", &old, &want_old) {
             Ok(c) => Ok(Some(c)),
             Err(Failure::Tool(e)) => return Err(Failure::Tool(e)),
-            Err(Failure::Code(_)) => Err("the earlier version does not compile"),
+            Err(Failure::Code(e)) => {
+                let why = e.first().map(|d| d.render().lines().next().unwrap_or_default().to_string()).unwrap_or_default();
+                Err(format!("the earlier version does not compile: {}", run::cut(&why, 200)))
+            }
         },
         None => Ok(None),
     };
@@ -371,15 +421,29 @@ pub fn analyze(repo: &Repo, pkg: &Package, base: Option<&Path>, o: &Opts) -> Res
         run::settle(one, &two)
     };
     let probed: Vec<Fid> = now.iter().flat_map(|c| c.probes.keys().copied()).collect();
-    let traces: HashMap<Fid, (Trace, usize)> = match &now {
+    let mut traces: HashMap<Fid, (Trace, usize)> = match &now {
         Some(c) => probed.iter().copied().zip(run::parallel(&probed, o.jobs, |f| observe(c, *f))).collect(),
         None => HashMap::new(),
     };
     let both: Vec<(Fid, Fid)> = pairs.iter().map(|(a, b)| (*a, *b)).collect();
-    let earlier: HashMap<Fid, (Trace, usize)> = match &was {
+    let mut earlier: HashMap<Fid, (Trace, usize)> = match &was {
         Ok(Some(c)) => both.iter().map(|p| p.0).zip(run::parallel(&both, o.jobs, |p| observe(c, p.1))).collect(),
         _ => HashMap::new(),
     };
+    if let (Some(n), Ok(Some(w))) = (&now, &was) {
+        let sure = run::parallel(&both, o.jobs, |(f, p)| {
+            let (Some(a), Some(b)) = (earlier.get(f), traces.get(f)) else { return None };
+            let (mut a, mut b) = (a.clone(), b.clone());
+            let (first, second) = (a.0.clone(), b.0.clone());
+            run::confirm(w, *p, &mut a.0, &second, &scratch());
+            run::confirm(n, *f, &mut b.0, &first, &scratch());
+            Some((*f, a, b))
+        });
+        for (f, a, b) in sure.into_iter().flatten() {
+            earlier.insert(f, a);
+            traces.insert(f, b);
+        }
+    }
     let mut strong = match &now {
         Some(c) if !want_new.mutate.is_empty() => strength(c, &new, &want_new.mutate, &traces, o, &scratch, &mut report.notes),
         _ => HashMap::new(),
@@ -395,7 +459,7 @@ pub fn analyze(repo: &Repo, pkg: &Package, base: Option<&Path>, o: &Opts) -> Res
             if let Some(e) = &reason {
                 return Err(e.clone());
             }
-            let old_copy = was.as_ref().map_err(|e| e.to_string())?;
+            let old_copy = was.as_ref().map_err(String::clone)?;
             if let Some(e) = pairs.get(&f).and_then(|p| refused(old_copy.as_ref(), *p)) {
                 return Err(format!("{e} (earlier version)"));
             }
@@ -458,6 +522,9 @@ fn strength(
     notes: &mut Vec<String>,
 ) -> HashMap<Fid, Strength> {
     // Learn which test reaches which place, so that each change runs only the tests that matter.
+    if !c.lost.is_empty() {
+        notes.push(format!("NOT USED to measure strength, because it cannot be built with yacel's additions: {}", c.lost.join(", ")));
+    }
     let mut units: Vec<(usize, Vec<String>)> = vec![];
     for (i, e) in c.exes.iter().enumerate() {
         let tests: Vec<String> = copy::list_tests(&e.path, &c.cwd).into_iter().filter(|t| !t.contains("__yacel")).collect();

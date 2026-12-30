@@ -1,6 +1,7 @@
 // Injected into an instrumented *copy* of the user's crate as `mod __yacel`.
 // Never written to the user's own files.
-extern crate std;
+pub extern crate core;
+pub extern crate std;
 #[allow(unused_imports)]
 use std::prelude::v1::*;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
@@ -271,6 +272,8 @@ impl<T: Gen> Gen for std::ops::Range<T> { fn make(r: &mut R) -> Self { T::make(r
 impl<T: Gen> Gen for std::ops::RangeInclusive<T> { fn make(r: &mut R) -> Self { T::make(r)..=T::make(r) } }
 impl<T: Gen> Gen for std::cmp::Reverse<T> { fn make(r: &mut R) -> Self { std::cmp::Reverse(T::make(r)) } }
 impl<T: Gen> Gen for std::num::Wrapping<T> { fn make(r: &mut R) -> Self { std::num::Wrapping(T::make(r)) } }
+impl<T: ToOwned + ?Sized + 'static> Gen for std::borrow::Cow<'static, T> where T::Owned: Gen { fn make(r: &mut R) -> Self { std::borrow::Cow::Owned(Gen::make(r)) } }
+impl Gen for std::collections::hash_map::RandomState { fn make(_: &mut R) -> Self { Default::default() } }
 impl Gen for std::time::SystemTime {
     fn make(r: &mut R) -> Self { std::time::UNIX_EPOCH + std::time::Duration::from_secs(r.int(0, 1 << 36) as u64) + std::time::Duration::make(r) }
 }
@@ -322,6 +325,7 @@ impl<T: Show> Show for std::num::Wrapping<T> { fn show(&self, o: &mut String) { 
 
 impl Show for dyn std::error::Error { fn show(&self, o: &mut String) { o.push_str(&format!("{:?}", format!("{self}"))) } }
 impl Show for dyn std::error::Error + Send + Sync { fn show(&self, o: &mut String) { o.push_str(&format!("{:?}", format!("{self}"))) } }
+impl Show for std::collections::hash_map::RandomState { fn show(&self, o: &mut String) { o.push_str("RandomState") } }
 impl<T: Show + ?Sized> Show for &T { fn show(&self, o: &mut String) { (**self).show(o) } }
 impl<T: Show + ?Sized> Show for &mut T { fn show(&self, o: &mut String) { (**self).show(o) } }
 impl<T: Show + ?Sized> Show for Box<T> { fn show(&self, o: &mut String) { (**self).show(o) } }

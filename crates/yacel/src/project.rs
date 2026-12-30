@@ -119,7 +119,11 @@ impl Repo {
                 .collect();
             let name = p["name"].as_str().unwrap_or_default().to_string();
             deps.insert(name.replace('-', "_"));
-            let spec = format!("{name}@{}", p["version"].as_str().unwrap_or_default());
+            // The name alone can be ambiguous: some crates depend on their own published version.
+            let spec = match p["id"].as_str() {
+                Some(id) if id.contains('#') => id.to_string(),
+                _ => format!("{name}@{}", p["version"].as_str().unwrap_or_default()),
+            };
             packages.push(Package { name, spec, dir: rel(path(&p["manifest_path"]).parent().unwrap_or(&root))?, targets, deps });
         }
         let ws = rel(&ws_root)?;
@@ -252,10 +256,23 @@ impl Repo {
     }
 
     /// Compiles all tests of `pkg` inside the copy `dest`.
-    pub fn build_tests(&self, dest: &Path, pkg: &Package) -> Result<Vec<TestExe>, Vec<Diag>> {
+    ///
+    /// Tests in `tests/` are built if `all` is set. Those that do not compile are left out and
+    /// named, as they may include source files directly and then lack this tool's additions.
+    pub fn build_tests(&self, dest: &Path, pkg: &Package, all: bool) -> Result<(Vec<TestExe>, Vec<String>), Vec<Diag>> {
         let mut cmd = cargo();
-        cmd.args(["test", "--no-run", "--tests", "--message-format=json", "-p", &pkg.spec])
-            .current_dir(dest.join(&self.ws))
+        cmd.args(["test", "--no-run", "--message-format=json"]);
+        if all {
+            cmd.args(["--tests", "--no-fail-fast"]);
+        } else {
+            pkg.targets.iter().for_each(|t| match &t.kind {
+                Kind::Lib => drop(cmd.arg("--lib")),
+                Kind::Bin(name) => drop(cmd.args(["--bin", name])),
+            });
+        }
+        // Without a package name, cargo takes the one in the current folder. The name would not do:
+        // the version in it may be part of the edit.
+        cmd.current_dir(dest.join(&pkg.dir))
             // Debug information would triple build time and disk use, and nobody reads it here.
             .env("CARGO_PROFILE_DEV_DEBUG", "0")
             .env("CARGO_PROFILE_TEST_DEBUG", "0")
@@ -289,9 +306,20 @@ impl Repo {
             exes.push(TestExe { path: path.into(), kind });
         }
         if out.status.success() {
-            return Ok(exes);
+            return Ok((exes, vec![]));
         }
-        let mut errors: Vec<Diag> = diag::parse(&out.stdout, &self.ws).into_iter().filter(|d| d.is_error()).collect();
+        let (mut side, mut own) = (BTreeSet::new(), vec![]);
+        for m in json_lines(&out.stdout).filter(|m| m["reason"] == "compiler-message") {
+            if m["target"]["kind"][0] != "test" {
+                own.extend(m.to_string().into_bytes().into_iter().chain(*b"\n"));
+            } else if m["message"]["level"] == "error" {
+                side.insert(m["target"]["name"].as_str().unwrap_or_default().to_string());
+            }
+        }
+        let mut errors: Vec<Diag> = diag::parse(&own, &self.ws).into_iter().filter(|d| d.is_error()).collect();
+        if errors.is_empty() && !side.is_empty() {
+            return Ok((exes, side.into_iter().collect()));
+        }
         if errors.is_empty() {
             errors.push(Diag::plain(String::from_utf8_lossy(&out.stderr).trim().to_string()));
         }

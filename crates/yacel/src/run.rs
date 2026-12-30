@@ -1,8 +1,9 @@
 //! Runs probes on random inputs and compares what they observed.
 
-use crate::copy::{Copy, Fid};
+use crate::copy::{Copy, Fid, Probe};
 use crate::project::{self, Exit};
 use std::collections::BTreeMap;
+use std::ops::Range;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
@@ -67,6 +68,8 @@ pub fn parallel<T: Sync, U: Send>(items: &[T], jobs: usize, f: impl Fn(&T) -> U 
 }
 
 const STALL: Duration = Duration::from_secs(2);
+/// How long an input may take that only one version finished in time.
+const SECOND_CHANCE: Duration = Duration::from_secs(10);
 /// After this many hangs or aborts the remaining inputs are left untested.
 const MAX_BAD: usize = 2;
 
@@ -79,44 +82,7 @@ pub fn probe(c: &Copy, fid: Fid, n: u64, mutant: Option<u32>, known: Option<&Tra
     let skip: Vec<String> = bad.iter().map(|b| b.0.to_string()).collect();
     // Input numbers after the last tested one were never reached the first time either.
     let n = if bad.len() >= MAX_BAD { bad.iter().map(|b| b.0 + 1).max().unwrap_or(n) } else { n };
-    let once = |from: u64, to: u64, dry: bool| -> (Exit, String) {
-        let _ = std::fs::remove_file(scratch);
-        let mut env = vec![
-            ("YACEL_OUT", project::slashes(scratch)),
-            ("YACEL_FROM", from.to_string()),
-            ("YACEL_N", to.to_string()),
-            ("YACEL_DRY", (dry as u8).to_string()),
-            ("YACEL_SKIP", skip.join(",")),
-        ];
-        env.extend(mutant.map(|m| ("YACEL_MUTANT", m.to_string())));
-        let (mut size, mut moved) = (0, Instant::now());
-        let exit = project::run(&p.exe, &c.cwd, &["--exact", &p.test, "--test-threads=1"], &env, None, |_| {
-            let now = std::fs::metadata(scratch).map_or(0, |m| m.len());
-            if now != size {
-                (size, moved) = (now, Instant::now());
-            }
-            moved.elapsed() < STALL
-        });
-        (exit, std::fs::read(scratch).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default())
-    };
-    let parse = |text: &str, trace: &mut Trace| -> (Option<u64>, bool) {
-        let (mut last, mut done) = (None, false);
-        for l in text.lines() {
-            let f: Vec<&str> = l.splitn(4, '\t').collect();
-            match f[..] {
-                ["S", i] => last = i.parse().ok(),
-                ["E"] => done = true,
-                [k @ ("O" | "P"), i, input, output] => {
-                    let outcome = if k == "O" { Outcome::Value(output.into()) } else { Outcome::Panic(output.into()) };
-                    if let Ok(i) = i.parse() {
-                        trace.insert(i, Seen { input: input.into(), outcome });
-                    }
-                }
-                _ => {}
-            }
-        }
-        (last, done)
-    };
+    let once = |from: u64, to: u64, dry: bool| start(c, p, from..to, dry, mutant, &skip.join(","), STALL, scratch);
     let mut from = 0;
     // A hang or abort ends the process; go on after the input that caused it. For a deliberate
     // fault the first one is proof enough.
@@ -135,6 +101,62 @@ pub fn probe(c: &Copy, fid: Fid, n: u64, mutant: Option<u32>, known: Option<&Tra
     let _ = std::fs::remove_file(scratch);
     trace.extend(bad.into_iter().map(|(i, s)| (*i, s.clone())));
     trace
+}
+
+/// Runs the test of one probe on some of its inputs, until it writes nothing for `stall`.
+#[allow(clippy::too_many_arguments)]
+fn start(c: &Copy, p: &Probe, inputs: Range<u64>, dry: bool, mutant: Option<u32>, skip: &str, stall: Duration, scratch: &Path) -> (Exit, String) {
+    let _ = std::fs::remove_file(scratch);
+    let mut env = vec![
+        ("YACEL_OUT", project::slashes(scratch)),
+        ("YACEL_FROM", inputs.start.to_string()),
+        ("YACEL_N", inputs.end.to_string()),
+        ("YACEL_DRY", (dry as u8).to_string()),
+        ("YACEL_SKIP", skip.to_string()),
+    ];
+    env.extend(mutant.map(|m| ("YACEL_MUTANT", m.to_string())));
+    let (mut size, mut moved) = (0, Instant::now());
+    let exit = project::run(&p.exe, &c.cwd, &["--exact", &p.test, "--test-threads=1"], &env, None, |_| {
+        let now = std::fs::metadata(scratch).map_or(0, |m| m.len());
+        if now != size {
+            (size, moved) = (now, Instant::now());
+        }
+        moved.elapsed() < stall
+    });
+    (exit, std::fs::read(scratch).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default())
+}
+
+/// Adds the results in `text`. Returns the last input started and whether all were done.
+fn parse(text: &str, trace: &mut Trace) -> (Option<u64>, bool) {
+    let (mut last, mut done) = (None, false);
+    for l in text.lines() {
+        let f: Vec<&str> = l.splitn(4, '\t').collect();
+        match f[..] {
+            ["S", i] => last = i.parse().ok(),
+            ["E"] => done = true,
+            [k @ ("O" | "P"), i, input, output] => {
+                let outcome = if k == "O" { Outcome::Value(output.into()) } else { Outcome::Panic(output.into()) };
+                if let Ok(i) = i.parse() {
+                    trace.insert(i, Seen { input: input.into(), outcome });
+                }
+            }
+            _ => {}
+        }
+    }
+    (last, done)
+}
+
+/// Gives inputs more time that `trace` calls endless although the other version finished them.
+/// Otherwise a merely slow function would look changed whenever the machine is busy.
+pub fn confirm(c: &Copy, fid: Fid, trace: &mut Trace, other: &Trace, scratch: &Path) {
+    let Some(p) = c.probes.get(&fid) else { return };
+    let ends = |t: &Trace, i: &u64| t.get(i).is_some_and(|s| s.outcome != Outcome::Hang);
+    let doubt: Vec<u64> = trace.keys().filter(|i| !ends(trace, i) && ends(other, i)).copied().collect();
+    for i in doubt {
+        let (_, text) = start(c, p, i..i + 1, false, None, "", SECOND_CHANCE, scratch);
+        parse(&text, trace);
+    }
+    let _ = std::fs::remove_file(scratch);
 }
 
 #[derive(Debug, Clone)]

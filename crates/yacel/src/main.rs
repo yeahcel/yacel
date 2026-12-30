@@ -1,6 +1,7 @@
 //! `yacel`: tells a coding agent (or a person) what an edit to Rust code really changed.
 
 mod analyze;
+mod cfg;
 mod copy;
 mod diag;
 mod effects;
@@ -10,6 +11,7 @@ mod mcp;
 mod mutate;
 mod outline;
 mod project;
+mod purity;
 mod run;
 
 use analyze::{Change, FnReport, Opts, Report};
@@ -354,7 +356,7 @@ fn real_main() -> Result<bool, String> {
     }
     if a.cmd == "outline" {
         for p in &pkgs {
-            let src = analyze::load(&repo.root, p, &a.pure)?;
+            let src = analyze::load(&repo.root, p, &Default::default())?;
             let files = outline::render(&src, a.names.first().map(String::as_str), a.public);
             if files.iter().map(|f| f.1.chars().count()).sum::<usize>() > a.limit {
                 print!("{}", outline::contents(&files));

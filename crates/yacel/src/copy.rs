@@ -41,6 +41,8 @@ pub struct Copy {
     pub mutants: Vec<(usize, Mutant)>,
     /// The id a mutant's place reports when it is reached.
     pub site_of: HashMap<u32, u32>,
+    /// Integration tests that could not be built together with this tool's additions.
+    pub lost: Vec<String>,
 }
 
 pub enum Failure {
@@ -86,11 +88,11 @@ struct Assembled {
     tag: String,
 }
 
-fn assemble(src: &[Source], want: &Want, sites: &[(Fid, Vec<Site>)], ban: &mut Banned) -> Assembled {
+fn assemble(src: &[Source], want: &Want, sites: &[(Fid, Vec<Site>)], tests: bool, ban: &mut Banned) -> Assembled {
     let mut a = Assembled { files: BTreeMap::new(), marks: HashMap::new(), probes: vec![], tag: String::new() };
     for (t, s) in src.iter().enumerate() {
         let k = &s.krate;
-        let mut inserts: Vec<(usize, usize, String, Vec<Mark>)> = vec![]; // file, offset, code, marks
+        let mut inserts: Vec<(usize, Range<usize>, String, Vec<Mark>)> = vec![]; // file, text to replace, code, marks
         let mut touched = sites.iter().any(|(f, s)| f.0 == t && !s.is_empty());
         let empty = HashSet::new();
         let banned_impls = ban.impls.get(&t).unwrap_or(&empty);
@@ -112,7 +114,7 @@ fn assemble(src: &[Source], want: &Want, sites: &[(Fid, Vec<Site>)], ban: &mut B
             let name = format!("__yacel_p{}", fid.1);
             let lits = gen::literals(&planner.lits);
             let code = format!("{}#[cfg(test)] #[test] #[allow(warnings)] fn {name}() {{ crate::__yacel::drive({lits}, |r, t| {{\n{body}}}) }}\n", f.cfg);
-            inserts.push((m.file, m.insert_at, code, vec![Mark::Probe(fid)]));
+            inserts.push((m.file, m.insert_at..m.insert_at, code, vec![Mark::Probe(fid)]));
             let path: Vec<&str> = m.path.iter().map(String::as_str).chain([name.as_str()]).collect();
             a.probes.push((fid, path.join("::")));
             touched = true;
@@ -122,7 +124,7 @@ fn assemble(src: &[Source], want: &Want, sites: &[(Fid, Vec<Site>)], ban: &mut B
         }
         for (module, ti, code) in planner.impls {
             let m = &k.modules[module];
-            inserts.push((m.file, m.insert_at, format!("#[cfg(test)] #[allow(warnings)] {code}\n"), vec![Mark::Impl(t, ti)]));
+            inserts.push((m.file, m.insert_at..m.insert_at, format!("#[cfg(test)] #[allow(warnings)] {code}\n"), vec![Mark::Impl(t, ti)]));
         }
         let cap = if k.files.iter().any(|f| f.text.contains("global_allocator")) {
             String::new()
@@ -130,7 +132,14 @@ fn assemble(src: &[Source], want: &Want, sites: &[(Fid, Vec<Site>)], ban: &mut B
             format!("#[cfg(test)] #[allow(warnings)] mod __yacel_cap {{\n{CAP}\n}}\n")
         };
         let rt = format!("#[doc(hidden)] #[allow(warnings)] pub mod __yacel {{\n{RUNTIME}\n}}\n{cap}");
-        inserts.push((k.modules[0].file, k.modules[0].insert_at, rt, vec![]));
+        let top = k.modules[0].insert_at;
+        inserts.push((k.modules[0].file, top..top, rt, vec![]));
+        for (file, place) in k.test_mods.iter().filter(|_| !tests) {
+            let text = &k.files[*file].text[place.clone()];
+            // Lines keep their numbers.
+            let code = if text == ";" { "{}".into() } else { "\n".repeat(text.matches('\n').count()) };
+            inserts.push((*file, place.clone(), code, vec![]));
+        }
 
         for (n, file) in k.files.iter().enumerate() {
             let mut here: Vec<_> = inserts.iter().filter(|i| i.0 == n).collect();
@@ -138,7 +147,7 @@ fn assemble(src: &[Source], want: &Want, sites: &[(Fid, Vec<Site>)], ban: &mut B
             if (here.is_empty() && funcs.is_empty()) || a.files.contains_key(&file.rel) {
                 continue;
             }
-            here.sort_by_key(|i| i.1);
+            here.sort_by_key(|i| i.1.start);
             funcs.sort_by_key(|(f, _)| k.funcs[f.1].start);
             let (mut out, mut at) = (String::new(), 0);
             let marks = a.marks.entry(file.rel.clone()).or_default();
@@ -147,7 +156,7 @@ fn assemble(src: &[Source], want: &Want, sites: &[(Fid, Vec<Site>)], ban: &mut B
             loop {
                 // Inserts sit between functions, so taking the earlier position first is enough.
                 let next_f = fi.peek().map(|(f, _)| k.funcs[f.1].start);
-                let next_i = ii.peek().map(|i| i.1);
+                let next_i = ii.peek().map(|i| i.1.start);
                 if let (Some(f), true) = (next_f, next_i.is_none_or(|i| next_f.is_some_and(|f| f < i))) {
                     let Some((fid, sites)) = fi.next() else { break };
                     if f < at {
@@ -162,10 +171,12 @@ fn assemble(src: &[Source], want: &Want, sites: &[(Fid, Vec<Site>)], ban: &mut B
                     marks.push((start..out.len(), Mark::Func(*fid)));
                     at = end;
                 } else if let Some((_, pos, code, owner)) = ii.next() {
-                    out.push_str(&file.text[at..*pos]);
-                    at = *pos;
-                    // The file may end in a comment without a line break.
-                    out.push('\n');
+                    out.push_str(&file.text[at..pos.start]);
+                    at = pos.end;
+                    if pos.is_empty() {
+                        // The file may end in a comment without a line break.
+                        out.push('\n');
+                    }
                     let start = out.len();
                     out.push_str(code);
                     owner.iter().for_each(|m| marks.push((start..out.len(), m.clone())));
@@ -247,18 +258,28 @@ pub fn build(repo: &Repo, from: &Path, name: &str, pkg: &Package, src: &[Source]
     }
     let mut ban = Banned { probes: HashMap::new(), impls: HashMap::new(), mutants: HashSet::new() };
     let mut round = 0;
-    let (dest, exes, planned, tag) = loop {
-        let a = assemble(src, want, &sites, &mut ban);
+    // The project's own tests are needed only to judge them. Compiling them can take longer than
+    // everything else.
+    let mut tests = !want.mutate.is_empty();
+    let (dest, exes, lost, planned, tag) = loop {
+        let a = assemble(src, want, &sites, tests, &mut ban);
         let dest = repo.materialize(from, name, &a.files).map_err(Failure::Tool)?;
-        match repo.build_tests(&dest, pkg) {
-            Ok(exes) => break (dest, exes, a.probes, a.tag),
-            Err(errors) if round >= 12 || !(ban_culprits(&errors, &a.marks, &sites, &mut ban) || ban_generic(src, want, &errors, &mut ban)) => {
-                return Err(Failure::Code(errors));
-            }
+        match repo.build_tests(&dest, pkg, !want.mutate.is_empty()) {
+            Ok((exes, lost)) => break (dest, exes, lost, a.probes, a.tag),
             Err(errors) => {
+                let culprits = ban_culprits(&errors, &a.marks, &sites, &mut ban);
+                if !culprits && !tests {
+                    // Something outside the test modules uses them.
+                    tests = true;
+                    continue;
+                }
+                if round >= 12 || !(culprits || ban_generic(src, want, &errors, &mut ban)) {
+                    return Err(Failure::Code(errors));
+                }
                 round += 1;
                 if std::env::var_os("YACEL_VERBOSE").is_some() {
                     eprintln!("yacel: {name} round {round}: {} errors in generated code", errors.len());
+                    errors.iter().for_each(|e| eprintln!("{}", e.render()));
                 }
             }
         }
@@ -297,5 +318,5 @@ pub fn build(repo: &Repo, from: &Path, name: &str, pkg: &Package, src: &[Source]
         let Some(&first) = ids.peek() else { continue };
         site_of.extend(ids.map(|id| (id, first)));
     }
-    Ok(Copy { cwd, exes, probes, refused: ban.probes, mutants, site_of })
+    Ok(Copy { cwd, exes, probes, refused: ban.probes, mutants, site_of, lost })
 }

@@ -136,6 +136,7 @@ fn diff_tells_changed_behaviour_from_refactoring() {
     assert!(!out.contains("Stack::free"), "{out}");
 
     // Undoing the edit must give "same" again: both copies are really rebuilt.
+    p.write("Cargo.toml", &std::fs::read_to_string(p.0.join("Cargo.toml")).unwrap().replace("0.1.0", "0.2.0"));
     p.write("src/lib.rs", SHOP);
     p.edit("l.qty <= 0", "l.qty < 1");
     let (code, out) = p.yacel(&["diff"]);
@@ -239,6 +240,50 @@ impl Iterator for Countdown { type Item = u8; fn next(&mut self) -> Option<u8> {
     assert_eq!(code, 0, "{out}");
     assert!(!out.contains("NOT COMPARED"), "{out}");
     assert_eq!(out.matches("same on").count(), 13, "{out}");
+}
+
+#[test]
+fn library_code_is_really_compared() {
+    let p = Project::new(
+        "library",
+        r#"
+use std::{borrow::Cow, collections::{hash_map::RandomState, HashMap,}, hash::{BuildHasher, Hash}, path::Path,};
+macro_rules! larger { ($a:expr, $b:expr) => { if $a > $b { $a } else { $b } } }
+macro_rules! spare { () => { 1 } }
+pub struct Bag<K, V, S = RandomState> { items: HashMap<K, V, S> }
+impl<K: Hash + Eq, V> Bag<K, V> { pub fn new() -> Self { Bag { items: HashMap::new() } } }
+impl<K: Hash + Eq, V, S: BuildHasher> Bag<K, V, S> {
+    pub fn put(&mut self, k: K, v: V) -> Option<V> { self.items.insert(k, v) }
+    pub fn size(&self) -> usize { self.items.len() }
+}
+pub trait Shape { type Unit; fn area(&self) -> Self::Unit; }
+pub mod square { pub struct Square(pub i16); impl super::Shape for Square { type Unit = i64; fn area(&self) -> i64 { i64::from(self.0).pow(2) } } }
+pub fn first<S: Shape>(s: &[S], other: S::Unit) -> S::Unit { s.first().map_or(other, |s| s.area()) }
+pub fn top(a: i32, b: i32) -> i32 { larger!(a, b) }
+pub fn trim(s: Cow<'_, str>) -> String { s.trim().to_string() }
+pub fn ext(p: impl AsRef<Path>) -> bool { p.as_ref().extension().is_some() }
+#[cfg(target_os = "none")] pub fn elsewhere() -> u8 { 1 }
+#[cfg(not(target_os = "none"))] pub fn elsewhere() -> u8 { 2 }
+#[cfg(test)] use tests::helper;
+#[cfg(test)] pub fn uses_helper() -> u8 { helper() }
+#[cfg(test)] mod tests {
+    pub fn helper() -> u8 { 1 }
+}
+"#,
+    );
+    let (code, out) = p.yacel(&["diff", "src/"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(!out.contains("NOT COMPARED"), "{out}");
+    assert_eq!(out.matches("same on").count(), 9, "{out}");
+    // Changes that no comparison can show are named.
+    p.edit("{ () => { 1 } }", "{ () => { 2 } }");
+    p.edit("elsewhere() -> u8 { 1 }", "elsewhere() -> u8 { 3 }");
+    p.edit("if $a > $b", "if $a < $b");
+    let (code, out) = p.yacel(&["diff"]);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("top ") && out.contains("DIFFERS"), "{out}");
+    assert!(out.contains("NOT VERIFIED  macro spare! src/lib.rs:4 "), "{out}");
+    assert!(out.contains("NOT VERIFIED  src/lib.rs:17  changed, but this code is not compiled on this machine"), "{out}");
 }
 
 const LOOPS: &str = "pub fn f(x: u32) -> u32 { x + 1 }\n#[test]\nfn fine() { assert_eq!(f(1), 2) }\n#[test]\nfn never_ends() { let mut x = f(0); while x != 0 { x = std::hint::black_box(1) } }\n";

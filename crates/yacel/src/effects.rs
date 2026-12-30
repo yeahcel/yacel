@@ -24,7 +24,7 @@ const PURE_CRATES: &[&str] = &[
     "heck", "hex", "indexmap", "itertools", "itoa", "memchr", "ndarray", "nom", "num", "num_bigint", "num_integer", "num_rational",
     "num_traits", "once_cell", "ordered_float", "percent_encoding", "petgraph", "regex", "rust_decimal", "rustc_hash", "ryu",
     "semver", "serde", "serde_core", "serde_json", "smallvec", "smol_str", "strsim", "thiserror", "thread_local", "time", "toml",
-    "unicode_normalization", "unicode_segmentation", "unicode_width", "unicode_xid", "unicode_ident", "url", "uuid", "web_time", "winnow",
+    "unicode_normalization", "unicode_segmentation", "unicode_width", "unicode_xid", "unicode_ident", "url", "uuid", "web_time", "winnow", "zmij",
 ];
 const SAFE_MACROS: &[&str] = &[
     "assert", "assert_eq", "assert_ne", "debug_assert", "debug_assert_eq", "debug_assert_ne", "format", "matches", "panic",
@@ -126,6 +126,9 @@ impl Reach {
                 TokenTree::Ident(id) if i > 0 && punct(i - 1, '.') && !(i > 1 && punct(i - 2, '.')) => self.methods.push(id.to_string()),
                 // The end of `Vec::<u8>::new()`, whose beginning was seen before.
                 TokenTree::Ident(id) if i > 2 && punct(i - 1, ':') && punct(i - 2, ':') => self.methods.push(id.to_string()),
+                // `$name`, and `kind` in `$name:kind`, in a macro definition.
+                TokenTree::Ident(id) if i > 0 && punct(i - 1, '$') && id != "crate" => {}
+                TokenTree::Ident(_) if i > 2 && punct(i - 1, ':') && !punct(i - 2, ':') && punct(i - 3, '$') => {}
                 TokenTree::Ident(id) => {
                     self.uses_unsafe |= id == "unsafe";
                     let mut path = vec![id.to_string()];
@@ -215,6 +218,11 @@ impl<'a> Visit<'a> for Reach {
     fn visit_attribute(&mut self, _: &'a syn::Attribute) {}
 }
 
+/// Crates that are known to only compute, although their source cannot show it.
+pub fn known_pure(name: &str) -> bool {
+    PURE_CRATES.contains(&name)
+}
+
 /// What the function works with, or why it must not be run on random inputs.
 pub fn runnable(k: &Krate, func: usize) -> Result<Reached, String> {
     if let Some(r) = k.reach.borrow().get(&func) {
@@ -233,6 +241,8 @@ fn explore(k: &Krate, func: usize) -> Result<Reached, String> {
     let (mut types, mut new_types): (HashSet<String>, Vec<String>) = (HashSet::new(), vec![]);
     let mut methods: HashSet<String> = HashSet::new();
     let mut values: HashSet<usize> = HashSet::new();
+    // Nothing in reach can do harm, so code that is hard to follow is no reason to refuse.
+    let free = k.contained;
     loop {
         while let Some(i) = todo.pop() {
             let f = &k.funcs[i];
@@ -265,20 +275,30 @@ fn explore(k: &Krate, func: usize) -> Result<Reached, String> {
                 out.lits.add(r.lits);
                 for m in &r.macros {
                     let safe = m.last().is_some_and(|n| SAFE_MACROS.contains(&n.as_str()));
-                    let own = k.values.iter().any(|v| Some(&v.name) == m.last() && v.head.starts_with("macro "));
+                    let mut own = false;
+                    for (n, v) in k.values.iter().enumerate().filter(|(_, v)| Some(&v.name) == m.last() && v.head.starts_with("macro ")) {
+                        own = true;
+                        if values.insert(n) {
+                            let mut r = Reach::default();
+                            r.tokens(v.body.parse().unwrap_or_default());
+                            more.push(r);
+                        }
+                    }
                     let from = k.resolve(f.module, m);
-                    let ok = safe && !own && (m.len() == 1 || matches!(from, Res::Std(_)))
-                        || matches!(&from, Res::Extern(c) if c == "anyhow" || c == "itertools");
-                    if !ok {
+                    // The body of a local macro is checked like the function itself.
+                    let ok = own
+                        || safe && (m.len() == 1 || matches!(from, Res::Std(_)))
+                        || matches!(&from, Res::Extern(c) if k.pure.contains(c) || c == "anyhow" || c == "itertools");
+                    if !ok && !free {
                         return Err(format!("uses macro `{}!`{via}", m.join("::")));
                     }
                 }
-                if let Some(m) = r.methods.iter().find(|m| RISKY_METHODS.contains(&m.as_str())) {
+                if let Some(m) = r.methods.iter().find(|m| !free && RISKY_METHODS.contains(&m.as_str())) {
                     return Err(format!("calls `.{m}()`{via}"));
                 }
                 if let Some(c) = r.calls.iter().find(|c| {
                     let plain = !c.starts_with(char::is_uppercase) && !r.bindings.contains(*c);
-                    plain && k.resolve(f.module, std::slice::from_ref(c)) == Res::Unknown
+                    !free && plain && k.resolve(f.module, std::slice::from_ref(c)) == Res::Unknown
                 }) {
                     return Err(format!("calls `{c}`, which is not defined in the visible source{via}"));
                 }
@@ -291,6 +311,7 @@ fn explore(k: &Krate, func: usize) -> Result<Reached, String> {
                         return Err(format!("reads the clock{via}"));
                     }
                     match &k.resolve(f.module, p) {
+                        Res::Std(_) | Res::Extern(_) | Res::Unknown if free => {}
                         Res::Std(s) => {
                             let module = s.first().map(String::as_str).unwrap_or_default();
                             let part = s.get(1).map(String::as_str).unwrap_or_default();
@@ -374,7 +395,7 @@ mod tests {
     fn verdict(src: &str, name: &str) -> Result<Reached, String> {
         let dir = crate::project::scratch_dir("effects");
         std::fs::write(dir.join("lib.rs"), src).unwrap();
-        let k = Krate::load(&dir, "lib.rs", ["reqwest".to_string(), "serde".to_string()].into(), HashSet::new()).unwrap();
+        let k = Krate::load(&dir, "lib.rs", ["reqwest".to_string(), "serde".to_string()].into(), HashSet::new(), None).unwrap();
         std::fs::remove_dir_all(dir).unwrap();
         runnable(&k, k.find_funcs(name)[0])
     }
@@ -399,6 +420,8 @@ mod tests {
             "thread_local! { static CACHE: u8 = 1; } fn f() -> u8 { CACHE.with(|c| *c) }",
             "macro_rules! m { () => { std::process::exit(1) } } fn f() { m!() }",
             "macro_rules! vec { () => { std::process::exit(1) } } fn f() { vec!() }",
+            "macro_rules! m { ($x:expr) => { n!($x) } } macro_rules! n { ($($x:tt)*) => { $crate::g() } } fn g() { std::process::exit(1) } fn f() { m!(1) }",
+            "macro_rules! m { ($f:ident) => { helper($f) } } fn f() { m!(x) }",
             "make_functions!(wipe); fn f() { wipe() }",
             "extern \"C\" { fn abort_all(); } fn f() { unsafe { abort_all() } }",
             "fn f(p: &str) { println!(\"{:?}\", std::fs::read(p)); }",
@@ -425,6 +448,7 @@ mod tests {
             "fn f(x: i32) -> i32 { fn h(y: i32) -> i32 { y } h(x) }",
             // An unrelated type with a method of the same name is not reached.
             "struct A; impl A { fn len(&self) { std::process::exit(1) } } fn f(x: &str) -> usize { x.len() }",
+            "macro_rules! max { ($a:ident ($b:expr), $($c:tt)*) => { if $a > $b { $a } else { $crate::g($b) } } } fn g(x: u8) -> u8 { x } fn f(a: u8, b: u8) -> u8 { max!(a (b),) }",
             // Only serde itself can call this.
             "struct A; impl serde::Serialize for A { fn serialize(&self) { std::process::exit(1) } } fn f(a: A) -> A { a }",
             "enum E { A } use E::*; fn f() -> E { A }",

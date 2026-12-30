@@ -1,6 +1,7 @@
 //! Source index: every function, type and module of one crate target, with byte ranges
 //! into the original text so later stages can splice instead of re-printing code.
 
+use crate::cfg::Cfg;
 use quote::ToTokens;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
@@ -42,6 +43,10 @@ pub struct Module {
 pub struct ImplFact {
     pub ty: String,
     pub names: Vec<String>,
+    pub module: usize,
+    pub owner: Owner,
+    /// Associated types.
+    pub types: Vec<(String, Type)>,
 }
 
 pub struct Func {
@@ -122,8 +127,16 @@ pub struct Krate {
     pub types: Vec<TypeDef>,
     pub values: Vec<Value>,
     pub impls: Vec<ImplFact>,
-    /// Crates the user declared free of side effects.
+    /// Crates known to be free of side effects.
     pub pure: HashSet<String>,
+    /// Neither this crate nor anything it uses can reach outside the process.
+    pub contained: bool,
+    /// Conditions to evaluate. Without it, all code is kept and conditional code counts as uncertain.
+    pub cfg: Option<Cfg>,
+    /// Place and text of items that are not compiled here.
+    pub skipped: Vec<(String, String)>,
+    /// File and place of the content of test modules: a braced body, or the `;` of `mod tests;`.
+    pub test_mods: Vec<(usize, std::ops::Range<usize>)>,
     pub reach: std::cell::RefCell<HashMap<usize, Result<crate::effects::Reached, String>>>,
     pub deps: HashSet<String>,
     pub warnings: Vec<String>,
@@ -141,6 +154,24 @@ pub enum Res {
 
 pub fn has_attr(attrs: &[Attribute], name: &str) -> bool {
     attrs.iter().any(|a| a.path().is_ident(name))
+}
+
+fn attrs_of(item: &Item) -> &[Attribute] {
+    match item {
+        Item::Const(i) => &i.attrs,
+        Item::Enum(i) => &i.attrs,
+        Item::Fn(i) => &i.attrs,
+        Item::Impl(i) => &i.attrs,
+        Item::Macro(i) => &i.attrs,
+        Item::Mod(i) => &i.attrs,
+        Item::Static(i) => &i.attrs,
+        Item::Struct(i) => &i.attrs,
+        Item::Trait(i) => &i.attrs,
+        Item::Type(i) => &i.attrs,
+        Item::Union(i) => &i.attrs,
+        Item::Use(i) => &i.attrs,
+        _ => &[],
+    }
 }
 
 fn is_test_only(attrs: &[Attribute]) -> bool {
@@ -221,10 +252,35 @@ const PRELUDE: &[&str] = &[
 
 impl Krate {
     /// Loads a crate target from `root`, following `mod` declarations.
-    pub fn load(root: &Path, entry: &str, deps: HashSet<String>, pure: HashSet<String>) -> Result<Krate, String> {
-        let mut k = Krate { deps, pure, ..Krate::default() };
+    pub fn load(root: &Path, entry: &str, deps: HashSet<String>, pure: HashSet<String>, cfg: Option<Cfg>) -> Result<Krate, String> {
+        let mut k = Krate { deps, pure, cfg, ..Krate::default() };
         k.load_file(root, entry, vec![], true, false)?;
         Ok(k)
+    }
+
+    /// Whether code with these attributes may be left out of a build.
+    fn unsure(&self, attrs: &[Attribute]) -> bool {
+        has_attr(attrs, "cfg") && self.cfg.as_ref().is_none_or(|c| c.attrs(attrs).is_none())
+    }
+
+    fn is_test_only(&self, attrs: &[Attribute]) -> bool {
+        let marked = attrs.iter().any(|a| a.path().segments.last().is_some_and(|s| s.ident == "test" || s.ident == "bench"));
+        marked || match &self.cfg {
+            Some(c) => c.attrs(attrs) != Some(false) && c.without_test().attrs(attrs) == Some(false),
+            None => is_test_only(attrs),
+        }
+    }
+
+    /// Notes and leaves out code that no build on this machine contains.
+    fn skip(&mut self, module: usize, attrs: &[Attribute], item: &dyn ToTokens) -> bool {
+        let off = self.cfg.as_ref().is_some_and(|c| c.attrs(attrs) == Some(false));
+        if off {
+            let text = item.to_token_stream();
+            let file = &self.files[self.modules[module].file];
+            let at = text.clone().into_iter().next().map_or(0, |t| t.span().byte_range().start);
+            self.skipped.push((format!("{}:{}", file.rel, file.pos(at).0), text.to_string()));
+        }
+        off
     }
 
     fn load_file(&mut self, root: &Path, rel: &str, path: Vec<String>, is_dir_owner: bool, gated: bool) -> Result<(), String> {
@@ -266,6 +322,9 @@ impl Krate {
     fn fill(&mut self, root: &Path, items: &[Item], module: usize, dir: &str, gated: bool) {
         let (path, file) = (self.modules[module].path.clone(), self.modules[module].file);
         for item in items {
+            if self.skip(module, attrs_of(item), item) {
+                continue;
+            }
             match item {
                 Item::Use(u) => {
                     let m = &mut self.modules[module];
@@ -283,10 +342,10 @@ impl Krate {
                         owner: None,
                         is_pub: !matches!(f.vis, Visibility::Inherited),
                         cfg: cfg_text(&f.attrs),
-                        gated: gated || has_attr(&f.attrs, "cfg"),
+                        gated: gated || self.unsure(&f.attrs),
                         examples: examples(&f.attrs),
                         mentions: idents(&f.sig, &f.block),
-                        is_test: is_test_only(&f.attrs),
+                        is_test: self.is_test_only(&f.attrs),
                         start: f.span().byte_range().start,
                         end: f.span().byte_range().end,
                         sig_range: vis_start(&f.vis, sig.start)..sig.end,
@@ -299,7 +358,8 @@ impl Krate {
                         block: Some((*f.block).clone()),
                     });
                 }
-                Item::Impl(i) if !is_test_only(&i.attrs) => {
+                Item::Impl(i) if !self.is_test_only(&i.attrs) => {
+                    let unsure = self.unsure(&i.attrs);
                     let ty = type_name(&i.self_ty).unwrap_or_else(|| "?".into());
                     let owner = Owner {
                         generics: i.generics.clone(),
@@ -307,15 +367,19 @@ impl Krate {
                         trait_path: i.trait_.as_ref().map(|t| t.1.clone()),
                     };
                     let mut names: Vec<String> = owner.trait_path.iter().flat_map(|p| p.segments.last()).map(|s| s.ident.to_string()).collect();
+                    let mut types = vec![];
                     for it in &i.items {
                         match it {
-                            ImplItem::Fn(f) => self.method(module, &path, &ty, Some(&owner), &cfg_text(&i.attrs), f),
-                            ImplItem::Type(t) => names.extend(words(t.ty.to_token_stream())),
+                            ImplItem::Fn(f) => self.method(module, &path, &ty, Some(&owner), (&cfg_text(&i.attrs), unsure), f),
+                            ImplItem::Type(t) => {
+                                names.extend(words(t.ty.to_token_stream()));
+                                types.push((t.ident.to_string(), t.ty.clone()));
+                            }
                             ImplItem::Const(c) => names.extend(words(c.expr.to_token_stream())),
                             _ => {}
                         }
                     }
-                    self.impls.push(ImplFact { ty, names });
+                    self.impls.push(ImplFact { ty, names, module, owner, types });
                 }
                 Item::Trait(t) => {
                     let name = t.ident.to_string();
@@ -330,7 +394,7 @@ impl Krate {
                             sig: f.sig.clone(),
                             block: body.clone(),
                         };
-                        self.method(module, &path, &name, None, &cfg_text(&t.attrs), &m);
+                        self.method(module, &path, &name, None, (&cfg_text(&t.attrs), self.unsure(&t.attrs)), &m);
                     }
                     self.typedef(module, name, Shape::Other, &t.generics, item, &t.vis, &t.attrs);
                 }
@@ -371,6 +435,12 @@ impl Krate {
                             continue;
                         }
                     }
+                    if name.ends_with("cfg_if") {
+                        if let Some(f) = self.choose(module, m.mac.tokens.clone()) {
+                            self.fill(root, &f.items, module, dir, gated);
+                            continue;
+                        }
+                    }
                     let at = m.span().byte_range().start;
                     let nth = self.values.iter().filter(|v| v.module == module && v.name.is_empty()).count();
                     self.values.push(Value {
@@ -386,7 +456,10 @@ impl Krate {
                 Item::Mod(m) => {
                     let name = m.ident.to_string();
                     self.modules[module].items.insert(name.clone());
-                    if is_test_only(&m.attrs) {
+                    if self.is_test_only(&m.attrs) {
+                        let body = m.content.as_ref().map(|c| c.0.span.open().byte_range().end..c.0.span.close().byte_range().start);
+                        let place = body.or(m.semi.map(|s| s.spans[0].byte_range()));
+                        self.test_mods.extend(place.map(|p| (self.modules[module].file, p)));
                         continue;
                     }
                     let mut sub = path.clone();
@@ -394,7 +467,7 @@ impl Krate {
                     let file_name = name.trim_start_matches("r#");
                     if let Some((brace, items)) = &m.content {
                         let close = brace.span.close().byte_range().start;
-                        self.items(root, items, file, sub, close, &join_path(dir, file_name), gated || has_attr(&m.attrs, "cfg"));
+                        self.items(root, items, file, sub, close, &join_path(dir, file_name), gated || self.unsure(&m.attrs));
                         continue;
                     }
                     let custom = m.attrs.iter().find(|a| a.path().is_ident("path")).and_then(|a| match &a.meta {
@@ -412,8 +485,8 @@ impl Krate {
                         None => (nested, true),
                     };
                     // A module behind `cfg` may legitimately be missing on this platform.
-                    if let Err(e) = self.load_file(root, &rel, sub, owner, gated || has_attr(&m.attrs, "cfg")) {
-                        if !has_attr(&m.attrs, "cfg") {
+                    if let Err(e) = self.load_file(root, &rel, sub, owner, gated || self.unsure(&m.attrs)) {
+                        if !self.unsure(&m.attrs) {
                             self.warnings.push(e);
                         }
                     }
@@ -423,6 +496,33 @@ impl Krate {
         }
     }
 
+    /// The branch of `cfg_if! { if #[cfg(..)] {..} else {..} }` that applies here.
+    fn choose(&mut self, module: usize, ts: proc_macro2::TokenStream) -> Option<syn::File> {
+        use proc_macro2::{Delimiter, TokenTree::*};
+        let cfg = self.cfg.clone()?;
+        let (mut on, mut taken) = (Some(true), None);
+        for t in ts {
+            match t {
+                Group(g) if g.delimiter() == Delimiter::Bracket => {
+                    let mut inner = g.stream().into_iter();
+                    let (Some(Ident(name)), Some(Group(c))) = (inner.next(), inner.next()) else { return None };
+                    on = if name == "cfg" { cfg.eval(c.stream()) } else { None };
+                }
+                Group(g) => {
+                    if on? && taken.is_none() {
+                        taken = Some(syn::parse2::<syn::File>(g.stream()).ok()?);
+                    } else {
+                        let file = &self.files[self.modules[module].file];
+                        self.skipped.push((format!("{}:{}", file.rel, file.pos(g.span().byte_range().start).0), g.stream().to_string()));
+                    }
+                    on = Some(true);
+                }
+                _ => {}
+            }
+        }
+        Some(taken.unwrap_or(syn::File { shebang: None, attrs: vec![], items: vec![] }))
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn method(
         &mut self,
@@ -430,9 +530,12 @@ impl Krate {
         path: &[String],
         ty: &str,
         owner: Option<&Owner>,
-        impl_cfg: &str,
+        (impl_cfg, unsure): (&str, bool),
         f: &syn::ImplItemFn,
     ) {
+        if self.skip(module, &f.attrs, f) {
+            return;
+        }
         let name = f.sig.ident.to_string();
         let trait_seg = owner.and_then(|o| o.trait_path.as_ref()?.segments.last());
         let id_owner = match trait_seg {
@@ -450,10 +553,10 @@ impl Krate {
             owner: owner.cloned(),
             is_pub: !matches!(f.vis, Visibility::Inherited),
             cfg: format!("{impl_cfg}{}", cfg_text(&f.attrs)),
-            gated: self.modules[module].gated || !impl_cfg.is_empty() || has_attr(&f.attrs, "cfg"),
+            gated: self.modules[module].gated || unsure || self.unsure(&f.attrs),
             mentions: idents(&f.sig, &f.block),
             examples: examples(&f.attrs),
-            is_test: is_test_only(&f.attrs),
+            is_test: self.is_test_only(&f.attrs),
             start: range.start,
             end: range.end,
             sig_range: vis_start(&f.vis, sig.start)..sig.end,
@@ -706,7 +809,7 @@ mod tests {
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
             std::fs::write(p, text).unwrap();
         }
-        let k = Krate::load(&dir, "src/lib.rs", ["serde".to_string()].into(), HashSet::new()).unwrap();
+        let k = Krate::load(&dir, "src/lib.rs", ["serde".to_string()].into(), HashSet::new(), None).unwrap();
         std::fs::remove_dir_all(dir).unwrap();
         k
     }
@@ -728,6 +831,25 @@ mod tests {
         let k = krate(&[("src/lib.rs", "cfg_rt! { mod a; pub fn f() {} }"), ("src/a.rs", "fn g() {}")]);
         let found: Vec<(&str, bool)> = k.funcs.iter().map(|f| (f.id.as_str(), f.gated)).collect();
         assert_eq!(found, [("a::g", true), ("f", true)]);
+    }
+
+    #[test]
+    fn code_for_other_machines_is_set_aside() {
+        let dir = crate::project::scratch_dir("index-cfg");
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        let src = "#[cfg(windows)] fn a() {} #[cfg(any(windows, unix))] fn b() {} #[cfg(custom)] fn c() {} #[cfg(not(test))] fn d() {} #[cfg(test)] fn e() {}
+            cfg_if! { if #[cfg(windows)] { mod missing; } else { fn g() {} } } struct S; impl S { #[cfg(windows)] fn h() {} fn i() {} } #[cfg(any(test, unix, windows))] fn j() {}";
+        std::fs::write(dir.join("src/lib.rs"), src).unwrap();
+        let k = Krate::load(&dir, "src/lib.rs", HashSet::new(), HashSet::new(), Some(Cfg::host(&dir)));
+        std::fs::remove_dir_all(&dir).unwrap();
+        let k = k.unwrap();
+        let found: Vec<(&str, bool, bool)> = k.funcs.iter().map(|f| (f.id.as_str(), f.gated, f.is_test)).collect();
+        let mut want = vec![("b", false, false), ("c", true, false), ("e", false, true), ("g", false, false), ("S::i", false, false), ("j", false, false)];
+        if cfg!(windows) {
+            want = vec![("a", false, false), ("b", false, false), ("c", true, false), ("e", false, true), ("S::h", false, false), ("S::i", false, false), ("j", false, false)];
+        }
+        assert_eq!(found, want);
+        assert_eq!(k.skipped.len(), if cfg!(windows) { 2 } else { 4 });
     }
 
     #[test]

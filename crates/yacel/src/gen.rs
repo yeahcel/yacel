@@ -4,7 +4,7 @@
 //! compile is dropped by `copy.rs` and reported as not verified, never silently ignored.
 
 use crate::effects::{self, Literals};
-use crate::index::{cfg_text, Func, Krate, Res, Shape, TypeDef};
+use crate::index::{cfg_text, Func, Krate, Owner, Res, Shape, TypeDef};
 use quote::{quote, ToTokens};
 use std::collections::{HashMap, HashSet};
 use syn::visit_mut::{self, VisitMut};
@@ -37,7 +37,8 @@ pub const HIDDEN: &str = "<hidden>";
 fn src(t: &impl ToTokens) -> String {
     let s = t.to_token_stream().to_string();
     let s = s.strip_prefix(":: ").map(|r| format!("::{r}")).unwrap_or(s);
-    s.replace(" :: ", "::").replace(" <", "<").replace("< ", "<").replace(" >", ">").replace("& ", "&").replace(" ,", ",")
+    // `K : :: std` must not become `K :::std`.
+    s.replace(": :: ", ": \u{1}").replace(" :: ", "::").replace('\u{1}', "::").replace(" <", "<").replace("< ", "<").replace(" >", ">").replace("& ", "&").replace(" ,", ",")
 }
 
 fn last_args(p: &syn::Path) -> Vec<&Type> {
@@ -65,8 +66,11 @@ fn item_of<'a>(bounds: impl Iterator<Item = &'a TypeParamBound>) -> Option<Type>
 }
 
 /// Replaces `Self`, generic parameters and named lifetimes by concrete ones.
+#[derive(Default)]
 struct Concrete {
     self_ty: Option<Type>,
+    /// `Item` of parameter `A` in `A::Item`.
+    assoc: HashMap<(String, String), Type>,
     map: HashMap<String, Type>,
     /// Item types of the stand-ins, still to be checked.
     inner: Vec<Type>,
@@ -79,6 +83,12 @@ impl VisitMut for Concrete {
                 let new = if id == "Self" { self.self_ty.clone() } else { self.map.get(&id.to_string()).cloned() };
                 if let Some(new) = new {
                     *t = new;
+                    return;
+                }
+            } else if p.path.segments.len() == 2 && p.qself.is_none() {
+                let (a, b) = (&p.path.segments[0].ident, &p.path.segments[1].ident);
+                if let Some(new) = self.assoc.get(&(a.to_string(), b.to_string())) {
+                    *t = new.clone();
                     return;
                 }
             }
@@ -143,6 +153,14 @@ fn stand_in(name: &str, bounds: &[&TypeParamBound]) -> Result<(Type, Option<Type
         return Ok((t.clone(), Some(t.clone())));
     }
     let text: Vec<String> = bounds.iter().map(|b| src(*b)).collect();
+    for (view, owned) in [("Path>", "PathBuf"), ("OsStr>", "OsString")] {
+        if text.iter().any(|b| b.contains("AsRef<") && b.ends_with(view) && !b.trim_end_matches(view).ends_with(char::is_alphanumeric)) {
+            return fixed(&format!("{RT}::{owned}"));
+        }
+    }
+    if has("BuildHasher") {
+        return fixed(&format!("{RT}::std::collections::hash_map::RandomState"));
+    }
     concrete_for(name, &text.join(" + ")).map(|t| (t, None))
 }
 
@@ -155,22 +173,72 @@ fn concrete_for(name: &str, bounds: &str) -> Result<Type, String> {
     syn::parse_str(if text { "crate::__yacel::Str" } else { "i32" }).map_err(|e| e.to_string())
 }
 
+/// The type as it can be written anywhere in the crate.
+fn qualify(k: &Krate, module: usize, t: &Type) -> Type {
+    struct Q<'a>(&'a Krate, usize);
+    impl VisitMut for Q<'_> {
+        fn visit_path_mut(&mut self, p: &mut syn::Path) {
+            visit_mut::visit_path_mut(self, p);
+            let segs: Vec<String> = p.segments.iter().map(|s| s.ident.to_string()).collect();
+            let full = match self.0.resolve(self.1, &segs) {
+                Res::Local(l) => match self.0.find_type(&l) {
+                    Some(i) => ["crate".to_string()].iter().chain(&self.0.modules[self.0.types[i].module].path).chain([&self.0.types[i].name]).cloned().collect::<Vec<_>>().join("::"),
+                    None => return,
+                },
+                Res::Std(s) if s.len() > 1 => format!("{RT}::std::{}", s.join("::")),
+                _ => return,
+            };
+            if let (Ok(mut new), Some(old)) = (syn::parse_str::<syn::Path>(&full), p.segments.last()) {
+                if let Some(l) = new.segments.last_mut() {
+                    l.arguments = old.arguments.clone();
+                }
+                *p = new;
+            }
+        }
+    }
+    let mut t = t.clone();
+    Q(k, module).visit_type_mut(&mut t);
+    t
+}
+
+/// The default of the type parameter that `name` stands for in `impl<name> Type<name>`.
+fn default_of(k: &Krate, f: &Func, name: &syn::Ident) -> Option<Type> {
+    let Type::Path(p) = &f.owner.as_ref()?.ty else { return None };
+    let at = last_args(&p.path).iter().position(|a| matches!(a, Type::Path(p) if p.path.is_ident(name)))?;
+    let segs: Vec<String> = p.path.segments.iter().map(|s| s.ident.to_string()).collect();
+    let Res::Local(path) = k.resolve(f.module, &segs) else { return None };
+    let t = &k.types[k.find_type(&path)?];
+    let default = t.generics.type_params().nth(at)?.default.clone()?;
+    Some(qualify(k, t.module, &default))
+}
+
+fn bounds_of<'a>(g: &'a syn::Generics, t: &'a syn::TypeParam) -> Vec<&'a TypeParamBound> {
+    let clause = g.where_clause.iter().flat_map(|w| &w.predicates).filter_map(|w| match w {
+        syn::WherePredicate::Type(w) if t.ident == src(&w.bounded_ty) => Some(&w.bounds),
+        _ => None,
+    });
+    t.bounds.iter().chain(clause.flatten()).collect()
+}
+
 impl Concrete {
-    fn new(f: &Func) -> Result<Concrete, String> {
-        let mut c = Concrete { self_ty: None, map: HashMap::new(), inner: vec![] };
+    fn new(plan: &mut Planner, f: &Func) -> Result<Concrete, String> {
+        let mut c = Concrete::default();
         for g in f.owner.iter().map(|o| &o.generics).chain([&f.sig.generics]) {
             for p in &g.params {
                 match p {
                     GenericParam::Type(t) => {
-                        let mut bounds: Vec<&TypeParamBound> = t.bounds.iter().collect();
-                        for w in g.where_clause.iter().flat_map(|w| &w.predicates) {
-                            if let syn::WherePredicate::Type(w) = w {
-                                if t.ident == src(&w.bounded_ty) {
-                                    bounds.extend(&w.bounds);
-                                }
-                            }
+                        let bounds = bounds_of(g, t);
+                        let name = t.ident.to_string();
+                        if let Some(d) = default_of(plan.k, f, &t.ident) {
+                            c.map.insert(name, d);
+                            continue;
                         }
-                        let (ty, inner) = stand_in(&t.ident.to_string(), &bounds)?;
+                        if let Some((ty, types)) = plan.implementer(f.module, &bounds) {
+                            c.assoc.extend(types.into_iter().map(|(n, t)| ((name.clone(), n), t)));
+                            c.map.insert(name, ty);
+                            continue;
+                        }
+                        let (ty, inner) = stand_in(&name, &bounds)?;
                         c.inner.extend(inner);
                         c.map.insert(t.ident.to_string(), ty);
                     }
@@ -216,6 +284,40 @@ impl<'a> Planner<'a> {
         Planner { k, banned, memo: HashMap::new(), impls: vec![], lits: Literals::default() }
     }
 
+    /// A type of this crate, or a simple one, for which the crate implements the trait it asks for,
+    /// and the associated types it has there.
+    fn implementer(&mut self, module: usize, bounds: &[&TypeParamBound]) -> Option<(Type, Vec<(String, Type)>)> {
+        let k = self.k;
+        let wanted = bounds.iter().find_map(|b| {
+            let TypeParamBound::Trait(t) = b else { return None };
+            let segs: Vec<String> = t.path.segments.iter().map(|s| s.ident.to_string()).collect();
+            matches!(k.resolve(module, &segs), Res::Local(_)).then(|| segs.last().cloned())?
+        })?;
+        let named = |i: &&crate::index::ImplFact| i.owner.trait_path.as_ref().and_then(|p| p.segments.last()).is_some_and(|s| s.ident == wanted);
+        for i in k.impls.iter().filter(named).take(20) {
+            let mut c = Concrete::default();
+            for (n, p) in i.owner.generics.params.iter().enumerate() {
+                match p {
+                    GenericParam::Type(t) => {
+                        let ty = stand_in(&t.ident.to_string(), &bounds_of(&i.owner.generics, t));
+                        c.map.insert(t.ident.to_string(), ty.map_or_else(|_| syn::parse_quote!(i32), |t| t.0));
+                    }
+                    GenericParam::Const(p) => drop(c.map.insert(p.ident.to_string(), Type::Verbatim((3 + n).to_string().parse().ok()?))),
+                    GenericParam::Lifetime(_) => {}
+                }
+            }
+            // `impl<T: ..> Trait for T` says nothing about which types fit.
+            let blanket = matches!(&i.owner.ty, Type::Path(p) if p.path.get_ident().is_some_and(|n| c.map.contains_key(&n.to_string())));
+            let ty = qualify(k, i.module, &c.of(&i.owner.ty));
+            let none = HashSet::new();
+            if blanket || matches!(ty, Type::Reference(_)) || self.check(&ty, i.module, &none, Mode::Gen).is_err() || self.check(&ty, i.module, &none, Mode::Show).is_err() {
+                continue;
+            }
+            return Some((ty, i.types.iter().map(|(n, t)| (n.clone(), qualify(k, i.module, &c.of(t)))).collect()));
+        }
+        None
+    }
+
     fn check(&mut self, t: &Type, module: usize, scope: &HashSet<String>, mode: Mode) -> Result<(), String> {
         let no = || Err(format!("no {} for type `{}`", if mode == Mode::Gen { "input generator" } else { "printer" }, src(t)));
         match t {
@@ -252,10 +354,12 @@ impl<'a> Planner<'a> {
                     // `use core::char;` names the module and the type alike.
                     Res::Std(path) if path.len() == 1 && basic => true,
                     Res::Std(path) => {
-                        let both = ["HashMap", "HashSet", "BTreeMap", "BTreeSet", "VecDeque", "Rc", "Arc", "Duration", "SystemTime", "Vec", "String", "Box", "Option", "Chars", "Reverse", "Wrapping", "Range", "RangeInclusive", "PathBuf", "Path", "OsString"];
-                        let show = ["Ordering", "ParseIntError", "ParseFloatError", "TryFromIntError", "ParseBoolError", "ParseCharError", "Utf8Error", "FromUtf8Error", "Cow", "SystemTimeError", "Infallible", "CharIndices", "Bytes", "OsStr", "ErrorKind", "StripPrefixError"];
+                        let both = ["HashMap", "HashSet", "BTreeMap", "BTreeSet", "VecDeque", "Rc", "Arc", "Duration", "SystemTime", "Vec", "String", "Box", "Option", "Chars", "Reverse", "Wrapping", "Range", "RangeInclusive", "PathBuf", "Path", "OsString", "Cow", "RandomState"];
+                        let show = ["Ordering", "ParseIntError", "ParseFloatError", "TryFromIntError", "ParseBoolError", "ParseCharError", "Utf8Error", "FromUtf8Error", "SystemTimeError", "Infallible", "CharIndices", "Bytes", "OsStr", "ErrorKind", "StripPrefixError"];
                         let atomic = path.first().is_some_and(|m| m == "sync") && name == "Ordering";
-                        both.contains(&name)
+                        let text = mode == Mode::Show && args.is_empty() && path.len() > 1 && name.ends_with("Error");
+                        text && !show.contains(&name) && path[0] != "fmt" && path[0] != "io" && self.foreign(module, &format!("{RT}::std::{}", path.join("::"))).is_ok()
+                            || both.contains(&name)
                             || name == "Result"
                             || name == "Iter" && path[0] == "slice"
                             || name == "IntoIter" && path[0] == "vec"
@@ -265,9 +369,9 @@ impl<'a> Planner<'a> {
                         self.foreign(module, &format!("{c}::Error"))?;
                         true
                     }
-                    Res::Extern(c) if mode == Mode::Show && args.is_empty() => {
-                        self.foreign(module, &if segs.len() == 1 { segs[0].clone() } else { src(p) }).map_err(|e| format!("{e} of crate `{c}`"))?;
-                        true
+                    Res::Extern(c) if mode == Mode::Show && !args.iter().any(|a| a.to_token_stream().to_string().split(' ').any(|w| scope.contains(w))) => {
+                        self.foreign(module, &src(p).replace("'static", "'_")).map_err(|e| format!("{e} of crate `{c}`"))?;
+                        return Ok(());
                     }
                     _ => false,
                 };
@@ -285,12 +389,13 @@ impl<'a> Planner<'a> {
 
     /// Prints a type of another crate through its `Debug` text.
     fn foreign(&mut self, module: usize, path: &str) -> Result<(), String> {
-        let key = (format!("extern {}", path.rsplit("::").next().unwrap_or(path)), Mode::Show);
+        let name = if path.contains('<') { path } else { path.rsplit("::").next().unwrap_or(path) };
+        let key = (format!("extern {name}"), Mode::Show);
         if self.banned.contains(&key) {
             return Err(format!("no printer for type `{path}`"));
         }
         if self.memo.insert(key.clone(), Ok(())).is_none() {
-            let code = format!("impl {RT}::Show for {path} {{ fn show(&self, o: &mut {RT}::Str) {{ o.push_str(&{RT}::text_of(::core::format_args!(\"{{self:?}}\"))) }} }}");
+            let code = format!("impl {RT}::Show for {path} {{ fn show(&self, o: &mut {RT}::Str) {{ o.push_str(&{RT}::text_of({RT}::core::format_args!(\"{{self:?}}\"))) }} }}");
             self.impls.push((module, key, code));
         }
         Ok(())
@@ -393,7 +498,7 @@ impl<'a> Planner<'a> {
     }
 
     /// Inherent functions of the type that can be called with generated arguments.
-    fn methods(&mut self, i: usize) -> Vec<(usize, bool)> {
+    fn methods(&self, i: usize) -> Vec<(usize, bool)> {
         let t = &self.k.types[i];
         let mut out = vec![];
         for n in 0..self.k.funcs.len() {
@@ -403,7 +508,7 @@ impl<'a> Planner<'a> {
             let name = [t.name.clone()];
             let same = f.self_ty.as_ref() == Some(&t.name)
                 && matches!(self.k.resolve(f.module, &name), Res::Local(p) if self.k.find_type(&p) == Some(i));
-            if !same || f.cfg != t.cfg || f.is_test || (o.trait_path.is_some() && !default) || f.sig.generics.type_params().next().is_some() {
+            if !same || f.gated && f.cfg != t.cfg || f.is_test || (o.trait_path.is_some() && !default) || f.sig.generics.type_params().next().is_some() {
                 continue;
             }
             out.push((n, f.is_pub || default));
@@ -426,7 +531,7 @@ impl<'a> Planner<'a> {
                 FnArg::Receiver(r) if r.colon_token.is_some() => return None,
                 FnArg::Receiver(r) => args.push(if r.reference.is_some() { "&mut v" } else { "v" }.to_string()),
                 FnArg::Typed(t) => {
-                    let ty = Concrete { self_ty: Some(owner.ty.clone()), map: HashMap::new(), inner: vec![] }.of(&t.ty);
+                    let ty = Concrete { self_ty: Some(owner.ty.clone()), ..Default::default() }.of(&t.ty);
                     self.check(&ty, f.module, &scope, Mode::Gen).ok()?;
                     leaf &= !self.names_local(&ty);
                     args.push(format!("{RT}::Gen::make(r)"));
@@ -491,20 +596,52 @@ impl<'a> Planner<'a> {
                 _ => return Err(format!("no way to build a value of type `{}`", t.name)),
             },
         };
-        let mut fix = Concrete { self_ty: None, map: HashMap::new(), inner: vec![] };
+        let mut fix = Concrete::default();
         let mut g = t.generics.clone();
-        g.params = g.params.into_iter().filter(|p| !matches!(p, GenericParam::Lifetime(_))).collect();
+        // Constructors usually exist for the default only, such as the standard hasher.
+        let default = |p: &GenericParam| if let GenericParam::Type(t) = p { t.default.clone() } else { None };
+        g.params = g.params.into_iter().filter(|p| !matches!(p, GenericParam::Lifetime(_)) && default(p).is_none()).collect();
+        let needs = self.needs(i);
+        g.type_params_mut().for_each(|p| p.bounds.extend(needs.iter().filter(|n| p.ident == n.0).map(|n| n.1.clone())));
         g.type_params_mut().for_each(|p| p.bounds.push(syn::parse_quote!(crate::__yacel::Gen)));
         g.type_params_mut().for_each(|p| p.bounds.push(syn::parse_quote!('static)));
         fix.visit_generics_mut(&mut g);
         let (head, _, wh) = g.split_for_impl();
         let args: Vec<String> = t.generics.params.iter().map(|p| match p {
-            GenericParam::Type(t) => t.ident.to_string(),
+            GenericParam::Type(p) => p.default.as_ref().map_or(p.ident.to_string(), |d| src(&qualify(self.k, t.module, d))),
             GenericParam::Const(c) => c.ident.to_string(),
             GenericParam::Lifetime(_) => "'static".into(),
         }).collect();
         let args = if args.is_empty() { String::new() } else { format!("<{}>", args.join(", ")) };
         Ok(Some(format!("impl{} {RT}::Gen for {}{args} {} {{ fn make(r: &mut {RT}::R) -> Self {{ {code} }} }}", src(&head), t.name, src(&wh))))
+    }
+
+    /// What the type's own functions ask of its parameters, such as `K: Hash + Eq`.
+    fn needs(&self, i: usize) -> Vec<(String, TypeParamBound)> {
+        let (k, t) = (self.k, &self.k.types[i]);
+        let mut out: Vec<(String, TypeParamBound)> = vec![];
+        for (n, _) in self.methods(i) {
+            let f = &k.funcs[n];
+            let Some(Owner { generics, ty: Type::Path(p), .. }) = &f.owner else { continue };
+            for (arg, own) in last_args(&p.path).into_iter().zip(t.generics.type_params()) {
+                let Some(p) = generics.type_params().find(|p| p.ident == src(arg)) else { continue };
+                for b in bounds_of(generics, p) {
+                    let TypeParamBound::Trait(b) = b else { continue };
+                    // A bound that names other parameters would need them renamed too.
+                    let segs: Vec<String> = b.path.segments.iter().map(|s| s.ident.to_string()).collect();
+                    let path = match k.resolve(f.module, &segs) {
+                        Res::Std(s) if s.len() > 1 => format!("{RT}::std::{}", s.join("::")),
+                        Res::Prelude => segs.join("::"),
+                        _ => continue,
+                    };
+                    let known = out.iter().any(|(n, o)| own.ident == n && src(o) == path);
+                    if let (false, false, Ok(b)) = (known, src(b).contains(['<', '?']), syn::parse_str(&path)) {
+                        out.push((own.ident.to_string(), b));
+                    }
+                }
+            }
+        }
+        out
     }
 
     /// Builds a value with a constructor followed by a few random mutating calls.
@@ -573,7 +710,7 @@ impl<'a> Planner<'a> {
         let lits = effects::runnable(self.k, func)?.lits;
         self.lits.add(lits);
         let none = HashSet::new();
-        let mut fix = Concrete::new(f)?;
+        let mut fix = Concrete::new(self, f)?;
         for t in std::mem::take(&mut fix.inner) {
             self.check(&t, f.module, &none, Mode::Gen)?;
             self.check(&t, f.module, &none, Mode::Show)?;
@@ -664,7 +801,7 @@ impl<'a> Planner<'a> {
             _ => format!("{}({args})", f.sig.ident),
         };
         // Whatever is written to a formatter is the result.
-        let call = if fmt { format!("{RT}::text_of(::core::format_args!(\"{{}}\", {RT}::fmt_with(|f| {call})))") } else { call };
+        let call = if fmt { format!("{RT}::text_of({RT}::core::format_args!(\"{{}}\", {RT}::fmt_with(|f| {call})))") } else { call };
         let out = match &f.sig.output {
             _ if fmt => "t.output(&out);\n".into(),
             ReturnType::Default if after.is_empty() => return Err("returns nothing and changes none of its arguments".into()),
