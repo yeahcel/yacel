@@ -6,6 +6,7 @@ mod diag;
 mod effects;
 mod gen;
 mod index;
+mod mcp;
 mod mutate;
 mod outline;
 mod project;
@@ -16,8 +17,10 @@ use copy::Failure;
 use diag::Diag;
 use project::{Package, Repo};
 use std::path::{Path, PathBuf};
-use std::process::ExitCode;
-use std::time::Duration;
+use std::io::{BufRead, BufReader};
+use std::process::{ExitCode, Stdio};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 const HELP: &str = "\
 yacel: what did this edit really change, and would the tests notice?
@@ -27,18 +30,23 @@ yacel: what did this edit really change, and would the tests notice?
   yacel diff    [--base REV] [FN..]     old and new version of each changed function on the same random inputs
   yacel strength [--base REV] [FN..]    break changed functions on purpose; list what no test notices
   yacel outline [PATH|NAME] [--pub]     signatures and types without bodies
+  yacel mcp                             serve the commands above to an agent (Model Context Protocol, stdio)
 
 FN is `total`, `Cart::total`, `pricing::Cart::total`, `src/pricing.rs` or `src/`. Without FN: everything changed since REV.
 
+  -C DIR         work in this folder
   --base REV     git revision to compare with (default HEAD)
   -p NAME        only this package
   -n N           random inputs per function (default 1000)
   -j N           parallel test processes (default: number of cores)
   --pure CRATE   trust this dependency to have no side effects; repeatable
-  --budget SEC   stop trying further changes after this time (default 120)
+  --budget SEC   stop trying deliberate faults after this time (default 120, with mcp 60)
+  --hang SEC     give up on the project's tests after this long without a result (default 90)
+  --limit N      outline: if longer than N characters, list the files instead
 
 Exit code: 0 nothing found, 1 something found, 2 yacel could not do its work.
 `verify` returns 1 only for compile errors and failing tests; the rest is for you to judge.
+Options given to `yacel mcp` apply to every call; agents cannot set `--pure` themselves.
 Your files are never modified, except by `check --fix`. Copies are built in target/yacel.
 Functions that may touch files, processes, the network or `unsafe` are never run on random input.";
 
@@ -50,7 +58,10 @@ struct Args {
     pure: std::collections::HashSet<String>,
     inputs: u64,
     jobs: usize,
-    budget: u64,
+    budget: Option<u64>,
+    hang: u64,
+    limit: usize,
+    dir: Option<PathBuf>,
     fix: bool,
     public: bool,
 }
@@ -66,7 +77,10 @@ fn parse_args() -> Result<Args, String> {
         pure: Default::default(),
         inputs: 1000,
         jobs,
-        budget: 120,
+        budget: None,
+        hang: 90,
+        limit: usize::MAX,
+        dir: None,
         fix: false,
         public: false,
     };
@@ -78,7 +92,10 @@ fn parse_args() -> Result<Args, String> {
             "-p" => a.package = Some(value()?),
             "-n" => a.inputs = number(value()?)?.max(1),
             "-j" => a.jobs = number(value()?)?.max(1) as usize,
-            "--budget" => a.budget = number(value()?)?,
+            "--budget" => a.budget = Some(number(value()?)?),
+            "--hang" => a.hang = number(value()?)?.max(1),
+            "--limit" => a.limit = number(value()?)? as usize,
+            "-C" => a.dir = Some(value()?.into()),
             "--pure" => drop(a.pure.insert(value()?.replace('-', "_"))),
             "--fix" => a.fix = true,
             "--pub" => a.public = true,
@@ -106,13 +123,13 @@ fn check(repo: &Repo, pkgs: &[Package], fix: bool) -> Result<Vec<Diag>, String> 
     let mut fixed = 0;
     loop {
         let mut cmd = project::cargo();
-        cmd.args(["check", "--all-targets", "--message-format=json"]).current_dir(repo.root.join(&repo.ws));
+        cmd.args(["check", "--all-targets", "--keep-going", "--message-format=json"]).current_dir(repo.root.join(&repo.ws));
         pkgs.iter().for_each(|p| {
         cmd.args(["-p", &p.spec]);
     });
         let out = cmd.output().map_err(|e| format!("cannot run cargo: {e}"))?;
         let mut diags = diag::parse(&out.stdout, &repo.ws);
-        if !out.status.success() && !diags.iter().any(Diag::is_error) {
+        if !out.status.success() && !diags.iter().any(|d| d.is_error() || d.message.starts_with(diag::NIGHTLY)) {
             diags.push(Diag::plain(String::from_utf8_lossy(&out.stderr).trim().to_string()));
         }
         let n = if fix && fixed < 100 { diag::apply(&repo.root, &diags)? } else { 0 };
@@ -126,29 +143,85 @@ fn check(repo: &Repo, pkgs: &[Package], fix: bool) -> Result<Vec<Diag>, String> 
     }
 }
 
-/// Runs the project's own tests in place and returns the failures.
-fn test(repo: &Repo, pkgs: &[Package]) -> Result<(usize, Vec<String>), String> {
-    let mut cmd = project::cargo();
-    cmd.args(["test", "--no-fail-fast"]).current_dir(repo.root.join(&repo.ws));
-    pkgs.iter().for_each(|p| {
-        cmd.args(["-p", &p.spec]);
-    });
-    let out = cmd.output().map_err(|e| format!("cannot run cargo: {e}"))?;
-    let text = String::from_utf8_lossy(&out.stdout);
-    let (mut passed, mut failed) = (0, vec![]);
+/// Passed tests, failures with their text, and tests that started but never finished.
+fn read_tests(text: &str) -> (usize, Vec<String>, Vec<&str>) {
+    let (mut passed, mut failed, mut open) = (0, vec![], vec![]);
     for l in text.lines().filter_map(|l| l.strip_prefix("test ")) {
+        let name = l.split(" ... ").next().unwrap_or(l);
+        if let Some(name) = l.split(" has been running for over").next().filter(|n| *n != l) {
+            open.push(name);
+        } else if l.ends_with(" ... ") {
+            open.push(name);
+        } else {
+            open.retain(|o| *o != name);
+        }
         if l.ends_with("... ok") {
             passed += 1;
-        } else if let Some(name) = l.strip_suffix(" ... FAILED") {
+        } else if l.ends_with(" ... FAILED") {
             // The panic text of the test, without the backtrace hint.
             let head = format!("---- {name} stdout ----\n");
             let why = text.split(&head).nth(1).unwrap_or_default().split("\n\n").next().unwrap_or_default();
             let why: Vec<&str> = why.lines().filter(|l| !l.trim().is_empty() && !l.starts_with("note:")).collect();
-            failed.push(format!("{name}\n  {}", run::cut(&why.join("\n  "), 600)));
+            failed.push(format!("TEST FAILED  {name}\n  {}", run::cut(&why.join("\n  "), 600)));
         }
     }
-    if !out.status.success() && failed.is_empty() {
-        failed.push(run::cut(String::from_utf8_lossy(&out.stderr).trim(), 2000));
+    (passed, failed, open)
+}
+
+/// Runs the project's own tests in place and returns how many passed, and the failures.
+/// An edit can make a test run forever, so silence longer than `hang` ends them.
+fn test(repo: &Repo, pkgs: &[Package], hang: Duration) -> Result<(usize, Vec<String>), String> {
+    let cargo = |last: &str| {
+        let mut cmd = project::cargo();
+        cmd.args(["test", last]).current_dir(repo.root.join(&repo.ws)).stdin(Stdio::null());
+        pkgs.iter().for_each(|p| {
+            cmd.args(["-p", &p.spec]);
+        });
+        cmd
+    };
+    // Built first, because compiling may rightly be silent for long.
+    let out = cargo("--no-run").output().map_err(|e| format!("cannot run cargo: {e}"))?;
+    if !out.status.success() {
+        return Ok((0, vec![format!("TESTS DO NOT COMPILE\n  {}", run::cut(String::from_utf8_lossy(&out.stderr).trim(), 2000))]));
+    }
+    let mut child = cargo("--no-fail-fast").stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("cannot run cargo: {e}"))?;
+    let last = Arc::new(Mutex::new(Instant::now()));
+    let read = |from: Box<dyn std::io::Read + Send>| {
+        let last = last.clone();
+        std::thread::spawn(move || {
+            let (mut from, mut all, mut old) = (BufReader::new(from), vec![], 0);
+            while from.read_until(b'\n', &mut all).is_ok_and(|n| n > 0) {
+                // That a test is still running is not a result.
+                if !String::from_utf8_lossy(&all[old..]).contains("has been running for over") {
+                    if let Ok(mut l) = last.lock() {
+                        *l = Instant::now();
+                    }
+                }
+                old = all.len();
+            }
+            String::from_utf8_lossy(&all).into_owned()
+        })
+    };
+    let readers = (child.stdout.take().map(|p| read(Box::new(p))), child.stderr.take().map(|p| read(Box::new(p))));
+    let mut hung = false;
+    let status = loop {
+        if let Some(s) = child.try_wait().map_err(|e| e.to_string())? {
+            break s;
+        }
+        if !hung && last.lock().is_ok_and(|l| l.elapsed() > hang) {
+            hung = true;
+            project::kill_tree(child.id());
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    let text = |r: Option<std::thread::JoinHandle<String>>| r.and_then(|r| r.join().ok()).unwrap_or_default();
+    let (out, err) = (text(readers.0), text(readers.1));
+    let (passed, mut failed, open) = read_tests(&out);
+    if hung {
+        let names = if open.is_empty() { "one or more tests".into() } else { open.join(", ") };
+        failed.push(format!("TEST HANGS  {names}\n  no result for {} s, so the tests were stopped; some may not have run", hang.as_secs()));
+    } else if !status.success() && failed.is_empty() {
+        failed.push(format!("TESTS FAILED\n  {}", run::cut(err.trim(), 2000)));
     }
     Ok((passed, failed))
 }
@@ -158,8 +231,8 @@ struct Shown {
     strength: bool,
 }
 
-/// Prints one function. Returns true when there is something to look at.
-fn print_fn(f: &FnReport, inputs: u64, show: &Shown) -> bool {
+/// Text about one function, and whether there is something to look at.
+fn show_fn(f: &FnReport, inputs: u64, show: &Shown) -> (String, bool) {
     let mut lines: Vec<String> = vec![];
     let (mut facts, mut found): (Vec<String>, bool) = (vec![], false);
     let origin = match &f.change {
@@ -237,17 +310,16 @@ fn print_fn(f: &FnReport, inputs: u64, show: &Shown) -> bool {
         }
         _ => {}
     }
-    println!("{} {}{origin}\n  {}", f.id, f.at, facts.join(" | "));
-    lines.iter().for_each(|l| println!("{l}"));
-    found
+    lines.insert(0, format!("{} {}{origin}\n  {}", f.id, f.at, facts.join(" | ")));
+    (lines.join("\n"), found)
 }
 
 fn print_report(r: &Report, a: &Args, show: &Shown) -> bool {
-    let mut found = false;
-    for f in &r.fns {
-        let empty = !show.diff && f.strength.is_none();
-        found |= !empty && print_fn(f, a.inputs, show);
-    }
+    let mut fns: Vec<_> = r.fns.iter().filter(|f| show.diff || f.strength.is_some()).map(|f| show_fn(f, a.inputs, show)).collect();
+    // What needs attention comes first.
+    fns.sort_by_key(|f| !f.1);
+    fns.iter().for_each(|f| println!("{}", f.0));
+    let found = fns.iter().any(|f| f.1);
     r.notes.iter().for_each(|n| println!("{n}"));
     found || r.notes.iter().any(|n| n.starts_with("REMOVED") || n.starts_with("FAILING"))
 }
@@ -258,10 +330,21 @@ fn real_main() -> Result<bool, String> {
         println!("{HELP}");
         return Ok(false);
     }
-    if !["verify", "check", "diff", "strength", "outline"].contains(&a.cmd.as_str()) {
+    if !["verify", "check", "diff", "strength", "outline", "mcp"].contains(&a.cmd.as_str()) {
         return Err(format!("unknown command `{}`; see `yacel help`", a.cmd));
     }
-    let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+    let mut cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+    if a.cmd == "mcp" {
+        // Set by Claude Code, whose servers need not start in the project's folder.
+        let dir = a.dir.or_else(|| std::env::var_os("CLAUDE_PROJECT_DIR").map(PathBuf::from).filter(|d| d.is_dir()));
+        let mut options: Vec<String> = [("-n", a.inputs), ("-j", a.jobs as u64), ("--hang", a.hang)].iter().flat_map(|(o, n)| [o.to_string(), n.to_string()]).collect();
+        options.extend(a.pure.iter().flat_map(|c| ["--pure".to_string(), c.clone()]));
+        mcp::serve(dir.map_or(cwd.clone(), |d| cwd.join(d)), options, a.budget.unwrap_or(60))?;
+        return Ok(false);
+    }
+    if let Some(d) = &a.dir {
+        cwd.push(d);
+    }
     let (repo, mut pkgs) = Repo::open(&cwd)?;
     if let Some(p) = &a.package {
         pkgs.retain(|x| x.name == *p);
@@ -272,7 +355,12 @@ fn real_main() -> Result<bool, String> {
     if a.cmd == "outline" {
         for p in &pkgs {
             let src = analyze::load(&repo.root, p, &a.pure)?;
-            print!("{}", outline::render(&src, a.names.first().map(String::as_str), a.public));
+            let files = outline::render(&src, a.names.first().map(String::as_str), a.public);
+            if files.iter().map(|f| f.1.chars().count()).sum::<usize>() > a.limit {
+                print!("{}", outline::contents(&files));
+            } else {
+                files.iter().for_each(|f| print!("{}", f.1));
+            }
             let unseen = analyze::unseen(&repo.root, p, &src);
             if !unseen.is_empty() && a.names.is_empty() {
                 println!("not shown, because no visible `mod` declaration leads there: {}", run::cut(&unseen.join(" "), 600));
@@ -306,7 +394,7 @@ fn real_main() -> Result<bool, String> {
         }
     }
     if pkgs.is_empty() {
-        println!("no Rust code changed since {}", a.base);
+        println!("no Rust code changed since {}; if the work is already committed, compare with an earlier --base", a.base);
         return Ok(false);
     }
     if a.cmd == "verify" {
@@ -319,8 +407,8 @@ fn real_main() -> Result<bool, String> {
     }
     let mut bad = false;
     if a.cmd == "verify" {
-        let (passed, failed) = test(&repo, &pkgs)?;
-        failed.iter().for_each(|f| println!("TEST FAILED  {f}"));
+        let (passed, failed) = test(&repo, &pkgs, Duration::from_secs(a.hang))?;
+        failed.iter().for_each(|f| println!("{f}"));
         println!("tests {passed} passed, {} failed", failed.len());
         bad = !failed.is_empty();
     }
@@ -329,7 +417,7 @@ fn real_main() -> Result<bool, String> {
         names: a.names.clone(),
         inputs: a.inputs,
         jobs: a.jobs,
-        budget: Duration::from_secs(a.budget),
+        budget: Duration::from_secs(a.budget.unwrap_or(120)),
         diff: show.diff,
         strength: show.strength,
     };
@@ -377,5 +465,15 @@ fn main() -> ExitCode {
             eprintln!("yacel: {e}");
             ExitCode::from(2)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn finds_the_test_that_never_ends() {
+        let text = "test a ... ok\ntest m::b has been running for over 60 seconds\ntest c has been running for over 60 seconds\ntest c ... FAILED\n\n---- c stdout ----\nboom\n\ntest d ... ";
+        let (passed, failed, open) = super::read_tests(text);
+        assert_eq!((passed, failed, open), (1, vec!["TEST FAILED  c\n  boom".to_string()], vec!["m::b", "d"]));
     }
 }

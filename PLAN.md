@@ -681,7 +681,7 @@ Takvim vermiyorum, çünkü ekip ve bütçe belli değil. Her faz bir **kapıyla
 - `bench/agent` altyapısı ve 12 görevlik pilot, ardından 40 görevlik ölçüm
 - Kalan 76 agent dilini yerel hız ve zamanlama açısından tarama
 
-**Durum:** Hazır olanlar `outline`, `check`, `diff`, `strength` ve hepsini birleştiren `verify`. Kalanlar `ctx`, `apply`, MCP sunucusu ve deney altyapısı. Kapı 0 henüz ölçülmedi.
+**Durum:** Hazır olanlar `outline`, `check`, `diff`, `strength`, hepsini birleştiren `verify` ve bunları agent'a sunan MCP sunucusu (`yacel mcp`). Kalanlar `ctx`, `apply` ve deney altyapısı. Kapı 0 henüz ölçülmedi.
 
 **Kapı 0:** Araçlı Rust, sade Rust'a göre doğru çözüme ulaşma süresini en az %20 kısaltıyor ve sessiz hata oranı artmıyor.
 **Geçmezse:** Araç tasarımı yanlıştır. Dile geçmeden düzeltilir.
@@ -806,7 +806,7 @@ Süre ölçümü adil olsun diye bütün kollar aynı modelle, aynı saatlerde v
 2. ~~Rust için `outline` yaz. Hedef: beş kütüphanede kaynağın en fazla %17'si.~~ Bitti, %12,8.
 3. ~~`rustc` JSON çıktısını 9.2'deki biçime çeviren sarmalayıcıyı yaz.~~ Bitti (`check`).
 4. `ctx` için imza + çağrılan + çağıran + test toplayıcısını yaz.
-5. `apply` ve MCP sunucusunu ekle. Davranış farkı (`diff`) ve test gücü (`strength`) bitti.
+5. `apply` ekle. Davranış farkı (`diff`), test gücü (`strength`) ve MCP sunucusu bitti.
 6. `bench/agent` koşucusunu yaz: görev, kol, tekrar, süre dağılımı ve sessiz hata kaydı.
 7. 12 pilot görevi seç, gizli testlerini yaz, eşikleri kaydet.
 8. Pilotu koş ve Kapı 0 için ilk raporu çıkar.

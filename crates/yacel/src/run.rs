@@ -118,8 +118,9 @@ pub fn probe(c: &Copy, fid: Fid, n: u64, mutant: Option<u32>, known: Option<&Tra
         (last, done)
     };
     let mut from = 0;
-    // A hang or abort ends the process; go on after the input that caused it.
-    for _ in 0..MAX_BAD {
+    // A hang or abort ends the process; go on after the input that caused it. For a deliberate
+    // fault the first one is proof enough.
+    for _ in 0..if mutant.is_some() { 1 } else { MAX_BAD } {
         let (exit, text) = once(from, n, false);
         let (last, done) = parse(&text, &mut trace);
         let Some(bad) = last.filter(|_| !done) else { break };

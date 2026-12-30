@@ -1,7 +1,10 @@
 //! Runs the real program on small crates with known faults.
 
+use serde_json::{json, Value};
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::time::{Duration, Instant};
 
 struct Project(PathBuf);
 
@@ -157,7 +160,11 @@ fn strength_names_the_missing_test() {
 fn verify_reports_every_stage() {
     let p = Project::new("verify", SHOP);
     let (code, out) = p.yacel(&["verify"]);
-    assert_eq!((code, out.as_str()), (0, "no Rust code changed since HEAD\n"));
+    assert!(code == 0 && out.starts_with("no Rust code changed since HEAD"), "{out}");
+
+    // Common in libraries, and no reason to stop.
+    std::fs::create_dir(p.0.join("benches")).unwrap();
+    p.write("benches/speed.rs", "#![feature(test)]\nextern crate test;\n#[bench]\nfn b(b: &mut test::Bencher) { b.iter(|| 1) }\n");
 
     // Tests stay green although the behaviour changed; a removed test is pointed out.
     p.edit("l.qty <= 0", "l.qty < 0");
@@ -232,4 +239,173 @@ impl Iterator for Countdown { type Item = u8; fn next(&mut self) -> Option<u8> {
     assert_eq!(code, 0, "{out}");
     assert!(!out.contains("NOT COMPARED"), "{out}");
     assert_eq!(out.matches("same on").count(), 13, "{out}");
+}
+
+const LOOPS: &str = "pub fn f(x: u32) -> u32 { x + 1 }\n#[test]\nfn fine() { assert_eq!(f(1), 2) }\n#[test]\nfn never_ends() { let mut x = f(0); while x != 0 { x = std::hint::black_box(1) } }\n";
+
+/// Programs still working in the project. Only Linux tells.
+fn leftovers(p: &Project) -> Vec<String> {
+    let dir = p.0.canonicalize().unwrap();
+    let all = std::fs::read_dir("/proc").into_iter().flatten().flatten();
+    all.filter(|e| std::fs::read_link(e.path().join("cwd")).is_ok_and(|c| c.starts_with(&dir)))
+        .map(|e| std::fs::read_to_string(e.path().join("cmdline")).unwrap_or_default().replace('\0', " "))
+        .filter(|c| !c.is_empty())
+        .collect()
+}
+
+fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
+    let start = Instant::now();
+    while !done() {
+        assert!(start.elapsed() < Duration::from_secs(60), "{what}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
+fn a_test_that_never_ends_is_reported() {
+    let p = Project::new("hang", LOOPS);
+    p.edit("x + 1", "1 + x");
+    let (code, out) = p.yacel(&["verify", "--hang", "3", "--budget", "3"]);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("TEST HANGS") && out.contains("tests 1 passed, 1 failed") && out.contains("same on 1000"), "{out}");
+    assert_eq!(leftovers(&p), [""; 0]);
+}
+
+struct Client {
+    server: Child,
+    to: Option<ChildStdin>,
+    from: BufReader<ChildStdout>,
+}
+
+impl Client {
+    fn start(p: &Project, args: &[&str]) -> Client {
+        // Started elsewhere on purpose: the project is named by the environment.
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_yacel"));
+        cmd.arg("mcp").args(args).current_dir(std::env::temp_dir()).env("CLAUDE_PROJECT_DIR", &p.0).env_remove("CARGO_TARGET_DIR");
+        let mut server = cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        Client { to: server.stdin.take(), from: BufReader::new(server.stdout.take().unwrap()), server }
+    }
+    fn send(&mut self, m: Value) {
+        writeln!(self.to.as_mut().unwrap(), "{m}").unwrap();
+    }
+    fn next(&mut self) -> Value {
+        let mut l = String::new();
+        self.from.read_line(&mut l).unwrap();
+        serde_json::from_str(&l).unwrap_or_else(|e| panic!("{e}: {l:?}"))
+    }
+    fn ask(&mut self, m: Value) -> Value {
+        let id = m["id"].clone();
+        self.send(m);
+        let r = self.next();
+        assert_eq!((&r["jsonrpc"], &r["id"]), (&json!("2.0"), &id), "{r}");
+        r
+    }
+    fn greet(&mut self) {
+        let r = self.ask(json!({"jsonrpc": "2.0", "id": "hi", "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}}}));
+        assert_eq!(r["result"]["protocolVersion"], "2025-06-18", "{r}");
+        assert!(r["result"]["capabilities"]["tools"].is_object() && r["result"]["instructions"].as_str().unwrap().len() < 4096, "{r}");
+        self.send(json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
+    }
+    /// Text of the answer and whether it is marked as an error.
+    fn call(&mut self, tool: &str, args: Value) -> (String, bool) {
+        let r = self.ask(json!({"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": tool, "arguments": args}}));
+        assert_eq!(r["result"]["content"][0]["type"], "text", "{r}");
+        (r["result"]["content"][0]["text"].as_str().unwrap().to_string(), r["result"]["isError"] == true)
+    }
+}
+
+#[test]
+fn agents_can_call_it_the_older_way() {
+    let p = Project::new("mcp-old", SHOP);
+    p.edit("l.qty <= 0", "l.qty < 0");
+    let mut c = Client::start(&p, &[]);
+    c.greet();
+    let r = c.ask(json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}));
+    let names: Vec<&str> = r["result"]["tools"].as_array().unwrap().iter().filter_map(|t| t["name"].as_str()).collect();
+    assert_eq!(names, ["verify", "check", "diff", "strength", "outline"]);
+    assert!(r["result"].get("resultType").is_none(), "newer field sent to an older client: {r}");
+
+    let (text, failed) = c.call("verify", json!({}));
+    assert!(!failed && text.contains("tests 3 passed, 0 failed") && about(&text, "total").contains("DIFFERS"), "{text}");
+    let (text, failed) = c.call("diff", json!({"names": ["shipping"]}));
+    assert!(!failed && about(&text, "shipping").contains("same on 1000"), "{text}");
+    let (text, _) = c.call("outline", json!({"target": "Stack"}));
+    assert!(text.contains("pub fn push(&mut self, x: u8) -> bool") && !text.contains("shipping"), "{text}");
+
+    // Mistakes are explained to the model instead of ending the conversation.
+    for (args, says) in [
+        (json!({"names": ["--pure"]}), "cannot be"),
+        (json!({"pure": "std"}), "it takes names, base, package, dir"),
+        (json!({"dir": ".."}), "must be a folder inside"),
+        (json!({"dir": "missing"}), "must be a folder inside"),
+        (json!({"base": "nope"}), "unknown git revision `nope`"),
+    ] {
+        let (text, failed) = c.call("diff", args);
+        assert!(failed && text.contains(says), "{text}");
+    }
+    let r = c.ask(json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "rm"}}));
+    assert_eq!(r["error"]["code"], -32602, "{r}");
+    assert_eq!(c.ask(json!({"jsonrpc": "2.0", "id": 3, "method": "ping"}))["result"], json!({}));
+    assert_eq!(c.ask(json!({"jsonrpc": "2.0", "id": 4, "method": "prompts/list"}))["error"]["code"], -32601);
+    c.to = None;
+    assert!(c.server.wait().unwrap().success());
+}
+
+#[test]
+fn agents_can_call_it_the_newer_way() {
+    let p = Project::new("mcp-new", SHOP);
+    let mut c = Client::start(&p, &[]);
+    let meta = |v: &str| json!({"io.modelcontextprotocol/protocolVersion": v, "io.modelcontextprotocol/clientCapabilities": {}});
+    let r = c.ask(json!({"jsonrpc": "2.0", "id": "d", "method": "server/discover", "params": {"_meta": meta("2026-07-28")}}));
+    assert_eq!(r["result"]["supportedVersions"], json!(["2026-07-28"]), "{r}");
+    let r = c.ask(json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {"_meta": meta("2026-07-28")}}));
+    assert!(r["result"]["resultType"] == "complete" && r["result"]["ttlMs"].is_u64() && r["result"]["cacheScope"] == "public", "{r}");
+    let r = c.ask(json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"_meta": meta("2026-07-28"), "name": "verify", "arguments": {}}}));
+    assert!(r["result"]["resultType"] == "complete" && r["result"]["isError"] == false, "{r}");
+    assert!(r["result"]["content"][0]["text"].as_str().unwrap().starts_with("no Rust code changed"), "{r}");
+
+    let r = c.ask(json!({"jsonrpc": "2.0", "id": 3, "method": "tools/list", "params": {"_meta": meta("2099-01-01")}}));
+    assert_eq!((&r["error"]["code"], &r["error"]["data"]["supported"]), (&json!(-32022), &json!(["2026-07-28"])), "{r}");
+    assert_eq!(c.ask(json!({"jsonrpc": "2.0", "id": 4, "method": "tools/list"}))["error"]["code"], -32602);
+    writeln!(c.to.as_mut().unwrap(), "{{broken").unwrap();
+    assert_eq!(c.next()["error"]["code"], -32700);
+    c.to = None;
+    assert!(c.server.wait().unwrap().success());
+}
+
+#[test]
+fn cancelled_calls_leave_nothing_running() {
+    let p = Project::new("mcp-cancel", LOOPS);
+    p.edit("x + 1", "1 + x");
+    let mut c = Client::start(&p, &[]);
+    c.greet();
+    let verify = |id: u32| json!({"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": {"name": "verify", "arguments": {}, "_meta": {"progressToken": "t"}}});
+    let looping = |p: &Project| leftovers(p).iter().any(|l| l.contains("/deps/") || l.contains("/out/"));
+    c.send(verify(1));
+    let mut last = 0;
+    for _ in 0..2 {
+        let m = c.next();
+        assert!(m["method"] == "notifications/progress" && m["params"]["progressToken"] == "t", "{m}");
+        assert!(m["params"]["progress"].as_u64().unwrap() > last, "{m}");
+        last = m["params"]["progress"].as_u64().unwrap();
+    }
+    if cfg!(target_os = "linux") {
+        wait_until("the endless test never started", || looping(&p));
+    }
+    c.send(json!({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 1}}));
+    wait_until("still running after cancel", || leftovers(&p).is_empty());
+
+    // The server still works, and the cancelled call is never answered.
+    c.send(json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "outline"}}));
+    let m = std::iter::repeat_with(|| c.next()).find(|m| m["method"].is_null()).unwrap();
+    assert!(m["id"] == 2 && m["result"]["content"][0]["text"].as_str().unwrap().contains("pub fn f"), "{m}");
+
+    // Leaving in the middle of a call also cleans up.
+    c.send(verify(3));
+    if cfg!(target_os = "linux") {
+        wait_until("the endless test never started", || looping(&p));
+    }
+    c.to = None;
+    assert!(c.server.wait().unwrap().success());
+    wait_until("still running after the client left", || leftovers(&p).is_empty());
 }

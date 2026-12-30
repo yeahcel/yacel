@@ -12,8 +12,9 @@ fn flat(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ").replace(", }", " }").replace(",}", "}").replace("( ", "(").replace(", )", ")")
 }
 
-pub fn render(src: &[Source], filter: Option<&str>, public: bool) -> String {
-    let mut out = String::new();
+/// One text per file.
+pub fn render(src: &[Source], filter: Option<&str>, public: bool) -> Vec<(String, String)> {
+    let mut all = vec![];
     for s in src {
         let k = &s.krate;
         for (n, file) in k.files.iter().enumerate() {
@@ -51,7 +52,7 @@ pub fn render(src: &[Source], filter: Option<&str>, public: bool) -> String {
             if rows.is_empty() && traits.is_empty() {
                 continue;
             }
-            out += &format!("{}\n", file.rel);
+            let mut out = format!("{}\n", file.rel);
             let mut group: Option<String> = None;
             for (at, (ty, text)) in rows {
                 if ty != group {
@@ -65,7 +66,20 @@ pub fn render(src: &[Source], filter: Option<&str>, public: bool) -> String {
             for (ty, l) in traits {
                 out += &format!(" {ty}: {}\n", l.join(" + "));
             }
+            all.push((file.rel.clone(), out));
         }
     }
-    out
+    all
+}
+
+/// What to ask for instead when the whole outline is too long.
+pub fn contents(files: &[(String, String)]) -> String {
+    let mut rows: BTreeMap<&str, usize> = BTreeMap::new();
+    for (name, text) in files {
+        let folder = name.rsplit_once('/').map_or("", |(d, _)| d);
+        // Folders are enough when even the list of files is long.
+        *rows.entry(if files.len() > 200 { folder } else { name }).or_default() += text.lines().count() - 1;
+    }
+    let rows: Vec<String> = rows.iter().map(|(name, n)| format!(" {name}  {n} lines\n")).collect();
+    format!("too long to show at once; ask for one of these\n{}", rows.concat())
 }

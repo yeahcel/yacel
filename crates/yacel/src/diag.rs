@@ -58,10 +58,21 @@ fn is_local(file: &Value) -> bool {
     file.as_str().is_some_and(|f| !Path::new(f).is_absolute() && !f.starts_with('<'))
 }
 
+pub const NIGHTLY: &str = "NOT CHECKED, needs a nightly compiler";
+
 /// Parses `cargo --message-format=json` output, dropping repeats from other targets.
 pub fn parse(stdout: &[u8], ws: &str) -> Vec<Diag> {
     let (mut out, mut seen): (Vec<Diag>, _) = (vec![], HashSet::new());
-    for m in json_lines(stdout).filter(|m| m["reason"] == "compiler-message") {
+    let all: Vec<Value> = json_lines(stdout).filter(|m| m["reason"] == "compiler-message").collect();
+    // A benchmark that needs a nightly compiler says nothing about the edit.
+    let path = |m: &Value| m["target"]["src_path"].as_str().unwrap_or_default().to_string();
+    let side = |m: &Value| ["bench", "example", "test"].iter().any(|k| m["target"]["kind"][0] == *k);
+    let nightly: BTreeMap<String, String> = all.iter().filter(|m| side(m) && m["message"]["code"]["code"] == "E0554")
+        .map(|m| (path(m), span(&m["message"]["spans"][0], ws).file)).collect();
+    for file in nightly.values() {
+        out.push(Diag { level: "warning".into(), message: format!("{NIGHTLY}: {file}"), ..Diag::plain(String::new()) });
+    }
+    for m in all.iter().filter(|m| !nightly.contains_key(&path(m))) {
         let m = &m["message"];
         let list = |v: &Value| v.as_array().cloned().unwrap_or_default();
         let mut d = Diag {

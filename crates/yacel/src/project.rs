@@ -307,6 +307,55 @@ pub fn join(dir: &str, name: &str) -> String {
     if dir.is_empty() { name.to_string() } else { format!("{dir}/{name}") }
 }
 
+/// All processes below `root`, and `root` itself.
+#[cfg(unix)]
+fn tree(root: u32) -> BTreeSet<u32> {
+    let mut pairs: Vec<(u32, u32)> = vec![];
+    for e in std::fs::read_dir("/proc").into_iter().flatten().flatten() {
+        let stat = std::fs::read_to_string(e.path().join("stat")).unwrap_or_default();
+        // "pid (name) state parent ..."; the name may contain anything.
+        let parent = stat.rsplit(") ").next().and_then(|r| r.split(' ').nth(1)).and_then(|p| p.parse().ok());
+        if let (Some(pid), Some(parent)) = (e.file_name().to_str().and_then(|n| n.parse().ok()), parent) {
+            pairs.push((pid, parent));
+        }
+    }
+    if pairs.is_empty() {
+        let out = output(Command::new("ps").args(["-A", "-o", "pid=", "-o", "ppid="])).unwrap_or_default();
+        pairs = String::from_utf8_lossy(&out).lines().filter_map(|l| {
+            let mut n = l.split_whitespace().map(|x| x.parse().ok());
+            Some((n.next()??, n.next()??))
+        }).collect();
+    }
+    let mut all = BTreeSet::from([root]);
+    while pairs.iter().fold(false, |grew, (pid, parent)| (all.contains(parent) && all.insert(*pid)) || grew) {}
+    all
+}
+
+/// Ends a process and everything it started. The caller must still wait for it.
+#[cfg(unix)]
+pub fn kill_tree(pid: u32) {
+    let signal = |s: &str, pids: &BTreeSet<u32>| {
+        let pids = pids.iter().map(u32::to_string).collect::<Vec<_>>().join(" ");
+        let _ = Command::new("sh").args(["-c", &format!("kill -{s} {pids}")]).stdin(Stdio::null()).stderr(Stdio::null()).status();
+    };
+    // Stopped processes cannot start new ones while the rest is being found.
+    let mut all = BTreeSet::new();
+    for _ in 0..5 {
+        let now = tree(pid);
+        if now == all {
+            break;
+        }
+        signal("STOP", &now);
+        all = now;
+    }
+    signal("KILL", &all);
+}
+
+#[cfg(windows)]
+pub fn kill_tree(pid: u32) {
+    let _ = Command::new("taskkill").args(["/T", "/F", "/PID", &pid.to_string()]).stdin(Stdio::null()).output();
+}
+
 /// Runs a test binary. `alive` is polled; returning false ends the process as timed out.
 pub fn run(exe: &Path, cwd: &Path, args: &[&str], envs: &[(&str, String)], log: Option<&Path>, mut alive: impl FnMut(Duration) -> bool) -> Exit {
     let mut cmd = Command::new(exe);

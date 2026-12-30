@@ -510,7 +510,7 @@ fn strength(
         exes.sort_by_key(|e| (e.0 .0, e.1 .1));
         for ((_, exe), (names, time)) in &exes {
             let left = o.budget.saturating_sub(start.elapsed());
-            let limit = *time * 5 + Duration::from_secs(3);
+            let limit = *time * 10 + Duration::from_secs(1);
             match run_tests(c, *exe, names, &[("YACEL_MUTANT", m.id.to_string())], limit.min(left)) {
                 Exit::Ok => {}
                 // Stopped by the budget, not by the fault.
@@ -520,7 +520,7 @@ fn strength(
         }
         let f = (*t, m.func);
         let normal = traces.get(&f).filter(|t| !t.0.is_empty());
-        let d = normal.map(|n| run::compare(&n.0, &run::probe(c, f, o.inputs, Some(m.id), None, &scratch())));
+        let d = normal.map(|n| run::compare(&n.0, &run::probe(c, f, o.inputs, Some(m.id), Some(&n.0), &scratch())));
         let silent = d.as_ref().is_some_and(|d| d.differ == 0 && d.inputs >= 100);
         let witness = d.and_then(|d| d.examples.into_iter().map(|e| e.1).min_by_key(|e| e.input.len()));
         Fate::Missed { covered: !exes.is_empty(), witness, silent }

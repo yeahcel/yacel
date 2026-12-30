@@ -42,10 +42,32 @@ Testler geçti ama 97 liralık siparişin kargosu ücretsiz oldu. İstenen buysa
 | `yacel diff [FN]` | Eski ve yeni sürümü aynı rastgele girdilerle çalıştırıp farkı gösterir |
 | `yacel strength [FN]` | Kodu bilerek bozar, testlerin fark etmediği bozmaları örnek girdiyle listeler |
 | `yacel outline [YOL\|AD]` | Gövdeler olmadan imzaları ve türleri verir |
+| `yacel mcp` | Yukarıdaki komutları yapay zekâ agent'ına araç olarak sunar |
 
 Bütün seçenekler için `yacel help`.
 
-### Agent'a tanıtmak
+### Agent'a bağlamak (MCP)
+
+Claude Code'da, projenin klasöründe bir kez:
+
+```sh
+claude mcp add yacel -- yacel mcp
+```
+
+Bağlantıyı `claude mcp list` ile kontrol edebilirsiniz. Projede çalışan herkes kullansın isterseniz `--scope project` ekleyin; ayar depodaki `.mcp.json` dosyasına yazılır.
+
+MCP destekleyen diğer programlarda ayar genellikle şöyledir:
+
+```json
+{ "mcpServers": { "yacel": { "command": "yacel", "args": ["mcp", "-C", "/proje/klasoru"] } } }
+```
+
+- Agent beş aracı doğrudan görür: `verify`, `check`, `diff`, `strength`, `outline`. Ne zaman kullanacağını sunucu anlatır, ayrıca yönerge yazmanız gerekmez.
+- Agent proje klasörünün dışında çalışamaz ve `--pure` seçeneğini veremez. Bir kütüphaneye siz kefil oluyorsanız sunucu komutuna ekleyin: `yacel mcp --pure syn`.
+- Testler 90 saniye sonuç vermezse durdurulur ve takılan test bildirilir (`--hang`).
+- Vazgeçilen çağrı, başlattığı bütün süreçlerle birlikte sonlanır.
+
+### MCP olmadan tanıtmak
 
 Projenin `CLAUDE.md` veya `AGENTS.md` dosyasına şunu eklemek yeterlidir:
 
