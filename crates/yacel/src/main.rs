@@ -456,7 +456,7 @@ fn same_files(repo: &Repo, p: &Package, base: &Path) -> bool {
         f
     };
     let new = files(&repo.root);
-    new == files(base) && new.iter().all(|f| std::fs::read(repo.root.join(f)).ok() == std::fs::read(base.join(f)).ok())
+    new == files(base) && new.iter().all(|f| project::same_file(&repo.root.join(f), &base.join(f)))
 }
 
 fn main() -> ExitCode {

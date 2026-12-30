@@ -366,8 +366,8 @@ mod tests {
             "include!(concat!(env!(\"OUT_DIR\"), \"/x.rs\"));",
             "#[cfg(not(windows))] mod a { use std::fs; } #[cfg(windows)] mod a { use std::fs; }",
             "#[cfg(unheard_of)] use std::fs;",
-            "#[cfg(windows)] fn f<A, B>(a: A) -> B { x } use std::fs;",
-            "#[cfg(windows)] use a::{b}; use std::fs;",
+            "#[cfg(target_os = \"none\")] fn f<A, B>(a: A) -> B { x } use std::fs;",
+            "#[cfg(target_os = \"none\")] use a::{b}; use std::fs;",
             "cfg_if! { if #[cfg(windows)] { mod w; } else { use std::fs; } }",
         ] {
             assert!(scan(&[("lib.rs", src)]).is_some(), "{src}");
@@ -392,8 +392,8 @@ mod tests {
             "extern crate std as core; use std::{fmt, cmp::{Ord, Ordering,},}; extern \"C\" fn callback() {} fn f(x: extern \"C\" fn()) {}",
             "struct Set; impl Set { fn exists(&self) -> bool { true } } fn f(s: Set) { s.exists(); }",
             "use std::path::Path; fn f(p: &Path) -> bool { p.is_absolute() }",
-            "#[cfg(test)] mod tests { use std::fs; } #[cfg(windows)] use std::fs; #[cfg(miri)] fn f<A, B>() -> u8 { std::fs::read() }",
-            "#[cfg(test)] mod tests; struct S { #[cfg(windows)] file: std::fs::File, x: u8 }",
+            "#[cfg(test)] mod tests { use std::fs; } #[cfg(target_os = \"none\")] use std::fs; #[cfg(miri)] fn f<A, B>() -> u8 { std::fs::read() }",
+            "#[cfg(test)] mod tests; struct S { #[cfg(target_os = \"none\")] file: std::fs::File, x: u8 }",
             "/// use std::fs;\nfn f() -> &'static str { \"std::fs::read\" }",
         ] {
             assert_eq!(scan(&[("lib.rs", src), ("tests.rs", "use std::fs;")]), None, "{src}");

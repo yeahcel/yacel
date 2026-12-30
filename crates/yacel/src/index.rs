@@ -284,7 +284,8 @@ impl Krate {
     }
 
     fn load_file(&mut self, root: &Path, rel: &str, path: Vec<String>, is_dir_owner: bool, gated: bool) -> Result<(), String> {
-        let text = std::fs::read_to_string(root.join(rel)).map_err(|e| format!("{rel}: {e}"))?;
+        // Git may write the earlier version with other line endings. The compiler ignores them too.
+        let text = std::fs::read_to_string(root.join(rel)).map_err(|e| format!("{rel}: {e}"))?.replace("\r\n", "\n");
         let text = text.strip_prefix('\u{feff}').map(str::to_string).unwrap_or(text);
         let ast = syn::parse_file(&text).map_err(|e| {
             let p = e.span().start();

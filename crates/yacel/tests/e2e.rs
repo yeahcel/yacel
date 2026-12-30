@@ -228,7 +228,7 @@ pub struct Grid<const N: usize> { pub cells: [u8; N] }
 impl<const N: usize> Grid<N> { pub fn sum(&self) -> u32 { self.cells.iter().map(|c| *c as u32).sum() } }
 pub fn save(w: &mut impl Write, x: &BTreeMap<String, u8>) -> io::Result<()> { for (k, v) in x { writeln!(w, "{k}={v}")?; } Ok(()) }
 pub fn backup(p: &Path) -> PathBuf { p.with_extension("bak") }
-#[cfg(not(windows))] pub fn os(x: i32) -> i32 { x + 1 }
+#[cfg(any(unix, windows))] pub fn os(x: i32) -> i32 { x + 1 }
 pub fn swap(v: &mut Vec<i32>) { v.reverse(); }
 pub mod inner { type Res<T> = Result<T, super::Bad>; pub fn half(x: i32) -> Res<i32> { if x % 2 == 0 { Ok(x / 2) } else { Err(super::Bad(x)) } } }
 #[derive(Debug)] pub struct Bad(i32);
@@ -287,6 +287,27 @@ pub fn ext(p: impl AsRef<Path>) -> bool { p.as_ref().extension().is_some() }
     assert!(out.contains("top ") && out.contains("DIFFERS"), "{out}");
     assert!(out.contains("NOT VERIFIED  macro spare! src/lib.rs:4 "), "{out}");
     assert!(out.contains("NOT VERIFIED  src/lib.rs:17  changed, but this code is not compiled on this machine"), "{out}");
+}
+
+#[test]
+fn line_endings_are_not_changes() {
+    let p = Project::new(
+        "endings",
+        "pub fn lines(n: u8) -> usize { include_str!(\"data.txt\").len() + n as usize }\npub fn text(n: u8) -> String { format!(\"a\nb{n}\") }\n",
+    );
+    p.write("src/data.txt", "one\ntwo\n");
+    sh(&p.0, "git", &["add", "-A"]);
+    sh(&p.0, "git", &["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "data"]);
+    // Now git writes files as it does on Windows by default.
+    sh(&p.0, "git", &["config", "core.autocrlf", "true"]);
+    let (code, out) = p.yacel(&["verify"]);
+    assert!(code == 0 && out.starts_with("no Rust code changed since HEAD"), "{out}");
+    let (code, out) = p.yacel(&["diff", "src/"]);
+    assert_eq!((code, out.matches("same on").count()), (0, 2), "{out}");
+    p.edit("a\nb{n}", "a\nc{n}");
+    let (code, out) = p.yacel(&["diff"]);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.starts_with("text src/") && !out.contains("lines src/") && !out.contains("NOT VERIFIED"), "{out}");
 }
 
 const LOOPS: &str = "pub fn f(x: u32) -> u32 { x + 1 }\n#[test]\nfn fine() { assert_eq!(f(1), 2) }\n#[test]\nfn never_ends() { let mut x = f(0); while x != 0 { x = std::hint::black_box(1) } }\n";

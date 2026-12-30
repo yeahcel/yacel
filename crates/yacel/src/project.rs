@@ -88,6 +88,19 @@ pub fn cargo() -> Command {
     Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
 }
 
+/// Same content, or both missing. Git may write a text file with other line endings than the
+/// user has, above all on Windows, which is not a change.
+pub fn same_file(a: &Path, b: &Path) -> bool {
+    let plain = |t: &[u8]| -> Vec<u8> {
+        let crlf = |i: usize| t[i] == b'\r' && t.get(i + 1) == Some(&b'\n');
+        (0..t.len()).filter(|&i| !crlf(i)).map(|i| t[i]).collect()
+    };
+    match (std::fs::read(a).ok(), std::fs::read(b).ok()) {
+        (Some(a), Some(b)) => a == b || !a.contains(&0) && !b.contains(&0) && plain(&a) == plain(&b),
+        (a, b) => a == b,
+    }
+}
+
 impl Repo {
     pub fn open(cwd: &Path) -> Result<(Repo, Vec<Package>), String> {
         let meta = output(cargo().args(["metadata", "--no-deps", "--format-version", "1"]).current_dir(cwd))?;
@@ -207,7 +220,11 @@ impl Repo {
             let to = dest.join(f);
             let want = match changed.get(f) {
                 Some(s) => s.clone().into_bytes(),
-                None => std::fs::read(from.join(f)).map_err(|e| err(&from.join(f), e))?,
+                // Data files with other line endings would make unchanged code behave differently.
+                None => {
+                    let from = if same_file(&from.join(f), &self.root.join(f)) { &self.root } else { from };
+                    std::fs::read(from.join(f)).map_err(|e| err(&from.join(f), e))?
+                }
             };
             if std::fs::read(&to).is_ok_and(|have| have == want) {
                 continue;

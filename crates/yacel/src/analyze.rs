@@ -218,7 +218,7 @@ fn test_fns(root: &Path, pkg: &Package) -> BTreeMap<String, TestFn> {
     }
     let mut out = BTreeMap::new();
     for file in rust_files(root, pkg) {
-        if let Some(ast) = std::fs::read_to_string(root.join(&file)).ok().and_then(|t| syn::parse_file(&t).ok()) {
+        if let Some(ast) = std::fs::read_to_string(root.join(&file)).ok().and_then(|t| syn::parse_file(&t.replace("\r\n", "\n")).ok()) {
             walk(&ast.items, &file, &mut out);
         }
     }
@@ -296,13 +296,12 @@ pub fn analyze(repo: &Repo, pkg: &Package, base: Option<&Path>, o: &Opts) -> Res
         if let Some(b) = base {
             report.notes.extend(test_changes(&tests, &test_fns(b, pkg)));
             for f in unseen(&repo.root, pkg, &new) {
-                if std::fs::read(repo.root.join(&f)).ok() != std::fs::read(b.join(&f)).ok() {
+                if !project::same_file(&repo.root.join(&f), &b.join(&f)) {
                     report.notes.push(format!("NOT VERIFIED  {f}  changed, but no visible `mod` declaration leads to it"));
                 }
             }
             for f in [project::join(&pkg.dir, "Cargo.toml"), project::join(&repo.ws, "Cargo.lock"), project::join(&pkg.dir, "build.rs")] {
-                let (x, y) = (std::fs::read(repo.root.join(&f)).ok(), std::fs::read(b.join(&f)).ok());
-                if x != y && y.is_some() {
+                if b.join(&f).is_file() && !project::same_file(&repo.root.join(&f), &b.join(&f)) {
                     report.notes.push(format!("NOT VERIFIED  {f}  changed; its effect is not compared"));
                 }
             }
