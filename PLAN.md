@@ -2,7 +2,7 @@
 
 - **Çalışma adı:** Yacel (dosya uzantısı `.ycl`). Depo adından geldi, değiştirilebilir.
 - **Tarih:** 30 Aralık 2026
-- **Durum:** Faz 0 aracının ilk sürümü çalışıyor (`crates/yacel`, kullanımı README'de, ölçümleri Ek B.5'te). Agent deneyi henüz yapılmadı. Derleyici henüz yok. Bu belgedeki dil örnekleri yalnızca sözdizimi açısından sınandı.
+- **Durum:** Faz 0 aracının ilk sürümü çalışıyor (`crates/yacel`, kullanımı README'de, ölçümleri Ek B.6'da). Agent deneyi henüz yapılmadı. Derleyici henüz yok. Bu belgedeki dil örnekleri yalnızca sözdizimi açısından sınandı.
 
 Metindeki iddiaların dayanağı şöyle işaretli:
 
@@ -944,9 +944,7 @@ Ortam: 4 çekirdekli Intel Xeon 2,60 GHz sanal makine, Linux, rustc 1.100.1, cla
 
 **B.5 Geri bildirim süresi.** regex-automata 0.4.19 kopyası, 66.034 satır. `src/util/search.rs` sonuna yorum satırı eklenip ölçüldü: `cargo check` üç koşuda 486–501 ms, `cargo build` 760–766 ms, tek modül testi iki koşuda 960–970 ms. Yorum eklemek en kolay durumdur, tip değiştiren düzenlemeler daha uzun sürer. İlk derlemeler 4–14 saniye.
 
-### B.5 Faz 0 aracının ilk ölçümleri
-
-30 Aralık 2026, Rust 1.100.1, 4 çekirdek, fonksiyon başına 1.000 girdi. Kod `crates/yacel`.
+**B.6 Faz 0 aracının ilk ölçümleri.** 30 Aralık 2026, fonksiyon başına 1.000 girdi. Kod `crates/yacel`.
 
 **Yöntem.** crates.io'dan 20 gerçek kütüphane alındı: strsim, heck, semver, humantime, textwrap, hex, shlex, percent-encoding, unicode-width, roman, bytesize, Inflector, fuzzy-matcher, glob, wildmatch, numfmt, base32, smawk, human_format, parse_duration.
 
@@ -967,7 +965,7 @@ Ortam: 4 çekirdekli Intel Xeon 2,60 GHz sanal makine, Linux, rustc 1.100.1, cla
 - Süre sınırı yüzünden bozmaların bir bölümü denenmedi. Denenenler rastgele seçildi.
 - Girdi üreteci testlerdeki örnek değerleri de kullanır, bozmalar da testlerin yakaladıklarıdır. Bu, oranı yukarı çeker. Test değerleri kullanılmadan önceki ilk ölçüm 489 / 590 (%83) idi.
 - Bozmalar tek noktalıdır. Agent'ların yaptığı hatalar daha karmaşık olabilir.
-- Kütüphaneler küçük ve çoğunlukla saf hesap yapıyor. Dosya, ağ ve `async` ağırlıklı uygulamalarda karşılaştırılabilen oran daha düşük olur.
+- Kütüphaneler küçük ve çoğunlukla saf hesap yapıyor. Dosya, süreç ve dış kütüphane ağırlıklı uygulamalarda oran çok daha düşük: Aracın kendi kodunda 155 fonksiyonun yalnızca 20'si (%13) karşılaştırılabildi.
 - Bunların hiçbiri agent'ın daha hızlı veya daha hatasız çalıştığını göstermez. O sorunun yanıtı Kapı 0 deneyidir.
 
 ---

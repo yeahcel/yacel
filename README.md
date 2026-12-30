@@ -70,10 +70,11 @@ NOT COMPARED and NOT MEASURED as unchecked, and say so in the summary.
 - 735 fonksiyonun 573'ü karşılaştırılabildi, **yanlış alarm çıkmadı**.
 - Testlerin yakaladığı gerçek hataların yaklaşık **%91'ini** `diff` test çalıştırmadan gördü.
 
-Yöntem ve bu sayıların sınırları PLAN.md'nin Ek B.5 bölümünde. Aracın agent'ları gerçekten hızlandırıp hızlandırmadığı **henüz ölçülmedi**.
+Yöntem ve bu sayıların sınırları PLAN.md'nin Ek B.6 bölümünde. Aracın agent'ları gerçekten hızlandırıp hızlandırmadığı **henüz ölçülmedi**.
 
 ## Sınırlar
 
+- **Saf hesap kodunda güçlü, uygulama kodunda zayıftır.** Dosya, süreç ve dış kütüphane türleriyle dolu bir projede (bu aracın kendi kodu) fonksiyonların yalnızca %13'ü karşılaştırılabildi.
 - **"same" kanıt değildir.** Yalnızca denenen girdilerde fark görülmediğini söyler.
 - Dosya, ağ, süreç veya saat kullanan ve `async` olan fonksiyonlar çalıştırılmaz. Bunlar `NOT COMPARED` diye nedeniyle birlikte yazılır.
 - Bu süzgeç kaynak koda bakar, tür çözümlemesi yapmaz. Tanıdığı saf kütüphanelerin listesi `effects.rs` içindedir. `--pure AD` ile eklediğiniz kütüphaneye siz kefil olursunuz.
