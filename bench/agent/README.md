@@ -23,4 +23,14 @@ python3 bench/agent/run.py judge bytesize-2.7.0        # duran oturumları yenid
 | `unstable` | Rastgele girdi kullanan ve ara sıra gerçek çözümde de kalan testler. Hata sayılmaz, ama yazılır |
 | `suspicious` | Cevabın dışarıdan alınmış olabileceğini gösteren komutlar. Doluysa oturum elle incelenmeli |
 
+## İlk turun kuralı
+
+Tur başlamadan yazıldı (31 Aralık 2026).
+
+- **Görevler:** Havuzdan kurayla seçilen 11 değişiklik (çekirdek 20261231, kütüphane başına bir). `bytesize` koşucuyu sınamakta kullanıldığı için sayılmaz.
+- **Oturum:** Görev başına her kolda bir, toplam 22. Süre sınırı 20 dakika, tutar sınırı liste fiyatıyla 5 $.
+- **Ölçüler:** Çözülen görev, sessiz hata, süre. Çözülmeyen görevin süresi 20 dakika sayılır. Süre oranı görev görev hesaplanır, geometrik ortalaması alınır.
+- **Karar:** R1 en az %20 daha kısa sürer ve R0'dan fazla sessiz hata yapmazsa üç tekrarlı tam pilota geçilir. Aksi hâlde önce nedenleri incelenir.
+- 11 çift bir eğilimi gösterir, kanıt sayılmaz.
+
 Agent'ın ağ erişimi engellenmez, yalnızca web araçları verilmez ve şüpheli komutlar kaydedilir. Aday projeler `pool.json` içindedir.

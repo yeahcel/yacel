@@ -1,0 +1,18 @@
+{
+ "crate": "flate2",
+ "old": "1.1.10",
+ "new": "1.1.11",
+ "goal": [
+  "deflate::tests::write_decoder_rejects_incomplete_stream",
+  "deflate_write_after_finish",
+  "gzip_encoder_empty_read",
+  "gzip_encoder_empty_read_after_header",
+  "gzip_header_survives_interrupted_input",
+  "gzip_reads_header_separately",
+  "gzip_reports_header_progress_before_input_error",
+  "gzip_reports_one_shot_input_errors",
+  "zlib::tests::write_decoder_rejects_incomplete_stream",
+  "zlib_write_after_finish"
+ ],
+ "prompt": "Fix these faults in the streams of this Rust crate.\n\n1. `read::GzEncoder` and `bufread::GzEncoder`: a read into an empty buffer returns `Ok(0)`, does not touch the input and never ends the stream, wherever the stream is. As long as header bytes are left, a read returns only those, without reading any input. An error of the input is returned unchanged by the read that met it, once, and no byte of the header or the data is lost: the caller can go on reading afterwards.\n2. `write::DeflateDecoder` and `write::ZlibDecoder`: `finish` and `try_finish` must fail if the compressed stream is incomplete, even if nothing was written at all. The error has the kind `UnexpectedEof` and the text `incomplete deflate stream`. On a complete stream they succeed, also when called again. `reset` still writes all pending output to the old writer and must not fail because the stream is incomplete.\n3. `write::DeflateEncoder` and `write::ZlibEncoder`: after `try_finish` has succeeded, `write` must not hang. It returns `Ok(0)` or an error and leaves the output as it is, and `write_all` returns an error. `reset` starts a new stream as usual.\n\nNothing else may change its behaviour. Keep the names and signatures of existing functions, private ones included. Existing tests that contradict these rules should be updated. You are working offline. When everything is done, answer with a short summary."
+}

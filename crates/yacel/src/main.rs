@@ -49,6 +49,7 @@ FN is `total`, `Cart::total`, `pricing::Cart::total`, `src/pricing.rs` or `src/`
 Exit code: 0 nothing found, 1 something found, 2 yacel could not do its work.
 `verify` returns 1 only for compile errors and failing tests; the rest is for you to judge.
 Options given to `yacel mcp` apply to every call; agents cannot set `--pure` themselves.
+`yacel mcp` prepares its first comparison in the background if the project was built before.
 Your files are never modified, except by `check --fix`. Copies are built in target/yacel.
 Functions that may touch files, processes, the network or `unsafe` are never run on random input.";
 
@@ -332,7 +333,7 @@ fn real_main() -> Result<bool, String> {
         println!("{HELP}");
         return Ok(false);
     }
-    if !["verify", "check", "diff", "strength", "outline", "mcp"].contains(&a.cmd.as_str()) {
+    if !["verify", "check", "diff", "strength", "outline", "mcp", "warm"].contains(&a.cmd.as_str()) {
         return Err(format!("unknown command `{}`; see `yacel help`", a.cmd));
     }
     let mut cwd = std::env::current_dir().map_err(|e| e.to_string())?;
@@ -366,6 +367,18 @@ fn real_main() -> Result<bool, String> {
             let unseen = analyze::unseen(&repo.root, p, &src);
             if !unseen.is_empty() && a.names.is_empty() {
                 println!("not shown, because no visible `mod` declaration leads there: {}", run::cut(&unseen.join(" "), 600));
+            }
+        }
+        return Ok(false);
+    }
+    if a.cmd == "warm" {
+        // Started by the MCP server. In a larger workspace nobody knows yet which package matters.
+        if let ([p], true) = (&pkgs[..], repo.git) {
+            let ready = ["new.build", "old.build"].iter().all(|d| repo.work.join(d).exists());
+            if repo.was_built(p) && !ready {
+                let _lock = repo.lock()?;
+                // Whatever goes wrong here is reported when it matters: by the first real call.
+                let _ = analyze::warm(&repo, p, &repo.checkout(&a.base)?, &a.pure);
             }
         }
         return Ok(false);

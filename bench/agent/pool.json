@@ -130,8 +130,8 @@
    "source_lines": 4970,
    "added": 167,
    "removed": 61,
-   "fail_to_pass": 12,
-   "pass_to_pass": 85
+   "fail_to_pass": 10,
+   "pass_to_pass": 87
   },
   {
    "crate": "globset",
@@ -202,8 +202,8 @@
    "source_lines": 1018,
    "added": 39,
    "removed": 49,
-   "fail_to_pass": 7,
-   "pass_to_pass": 23
+   "fail_to_pass": 6,
+   "pass_to_pass": 24
   },
   {
    "crate": "lru",

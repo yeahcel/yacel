@@ -1,0 +1,12 @@
+{
+ "crate": "lru",
+ "old": "0.19.2",
+ "new": "0.19.3",
+ "goal": [
+  "tests::test_get_or_insert_hash_panic_during_rehash_keeps_list_and_map_consistent",
+  "tests::test_get_or_insert_mut_hash_panic_during_rehash_keeps_list_and_map_consistent",
+  "tests::test_put_hash_panic_during_rehash_keeps_list_and_map_consistent",
+  "tests::test_resize_hash_panic_during_shrink_keeps_new_capacity"
+ ],
+ "prompt": "Make this Rust crate robust against a key whose `Hash` or `Eq` panics.\n\n1. If it panics while a new entry is being added, for example because the map grows and hashes its keys again, the cache must afterwards be as if nothing had been added: the list and the map agree, `len` equals the number of entries that `iter` yields, all earlier entries are still there in the same order, and the rejected key and value have been dropped exactly once. The cache must stay usable. This applies to every method that can add an entry: `put`, `push` and the whole `get_or_insert` family, including the `mut`, `ref`, `try` and other variants.\n2. If it panics while `resize` to a smaller capacity shrinks the map, the entries evicted so far stay evicted and the new capacity must already be in effect.\n\nNothing else may change its behaviour. Keep the names and signatures of existing functions, private ones included. Existing tests that contradict these rules should be updated. You are working offline. When everything is done, answer with a short summary."
+}

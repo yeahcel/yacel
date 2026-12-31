@@ -1,0 +1,15 @@
+{
+ "crate": "pulldown-cmark",
+ "old": "0.13.4",
+ "new": "0.13.5",
+ "goal": [
+  "parse::test::issue_1142_deflist_offset_is_char_boundary",
+  "parse::test::issue_1154",
+  "parse::test::wikilink_no_event_blowup",
+  "suite::definition_lists::definition_lists_test_31",
+  "suite::regression::regression_test_211",
+  "suite::regression::regression_test_212",
+  "suite::wikilinks::wikilinks_test_16"
+ ],
+ "prompt": "Fix these faults in this Rust crate.\n\n1. With `ENABLE_DEFINITION_LIST`, the ranges of `into_offset_iter` can start inside a character, for example for the text `\"%\\n:\\u{301}\\n\\t:\"`. All ranges must lie on character boundaries.\n2. A link reference definition ends at a blank line, also if that line consists of spaces. `\"[a]: /url\\n    \\n:\\n\"` must give `<p>:</p>`, with and without `ENABLE_DEFINITION_LIST`.\n3. With `ENABLE_WIKILINKS`, `[[link|]]` must give `<p><a href=\"link\"></a></p>`: an empty display text stays empty. `![[] ]()]]` must give `<p><img src=\"\" alt=\"[] \" />]]</p>`.\n4. With `ENABLE_WIKILINKS`, what follows a wikilink must not also be reported as part of it. Because of this fault the number of events explodes for some input: `\"[[[[^(\\n|]]]]=]]]]]]]]\\n\"` repeated 8 times must give about 8 times the events of one, not many times more.\n5. Emphasis with `_` can take quadratic time. If a `_` run that can only close finds no opener, a run of the same length that can both open and close will not find one either. `InlineStack::set_lowerbound` must therefore raise the bound for both cases.\n\nNothing else may change its behaviour. Keep the names and signatures of existing functions, private ones included. Existing tests that contradict these rules should be updated. You are working offline. When everything is done, answer with a short summary."
+}

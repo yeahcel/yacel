@@ -1,0 +1,19 @@
+{
+ "crate": "croner",
+ "old": "5.0.2",
+ "new": "5.1.0",
+ "goal": [
+  "describe::tests::test_dom_and_dow_with_several_weekdays_in_one_part",
+  "describe::tests::test_dom_or_dow_with_several_days",
+  "describe::tests::test_every_second_or_minute_of_stepped_hours",
+  "describe::tests::test_issue_62_phrases_use_language",
+  "describe::tests::test_stepped_lists_that_cover_the_whole_field",
+  "describe::tests::test_swedish_lists_and_day_phrases",
+  "describe::tests::test_swedish_step_ordinals",
+  "ocps_1_1_tests::test_midnight_nickname",
+  "ocps_1_1_tests::test_reboot_nickname",
+  "parser::tests::test_wildcard_year_steps_count_from_zero",
+  "tests::test_text_after_w_is_rejected"
+ ],
+ "prompt": "Make these changes to this Rust crate.\n\n1. Year field: wildcard steps count from year 0, which is not a year itself, instead of year 1. So `*/2` means even years and `*/4` means 2028, 2032 and so on. A step larger than the last year is an error, and `*/5000` matches the year 5000 only. With sloppy ranges, `/2` means the same as `*/2`. Explicit ranges like `1971-2199/2` still start where they say. `describe()` still says \"in every 2 years\" for `*/2`, \"in every 3 years\" for `*/3` and so on.\n2. `@midnight` is accepted and means the same as `@daily`.\n3. `@reboot`, in any case and with spaces around it, is rejected with `CronError::InvalidPattern` and a text that contains `@reboot is not supported`.\n4. Text after `W` in the day-of-month field is an error (`15W5`, `15WW`, `LW5`). `15W`, `LW` and lists like `1W,15W,LW` work as before.\n5. `describe()`, lists of three or more: they end with `Language::list_conjunction_and_comma`, which was never used so far. It returns what is written directly after the second-to-last item, with its comma or space: `, and` in English and ` och` in Swedish. English texts stay as they are, Swedish becomes \"timme 8, 12 och 18\".\n6. `describe()`, day of month together with day of week, if either side names more than one day, also when several weekdays come from one part like `MON,FRI` or `MON-FRI`. If both must match: \"on day 1 (if it is also one of: Monday and Friday)\". Otherwise \"on day 1 and 15, and on Friday\" and \"on day 1, and on Monday and Friday\", in Swedish \"på dag 1, och på måndag och fredag\". With one day on each side the texts stay as they are.\n7. Swedish `describe()`: ordinals of steps end in \":a\" if the number ends in 1 or 2, except 11 and 12, otherwise in \":e\" (\"var 2:a timme\", \"var 3:e timme\", \"var 12:e minut\", \"var 21:a minut\"). `15W` is \"vardagen närmast dag 15\". `FRI#2` is \"andra fredag i månaden\", without \"den\" in front.\n\nNothing else may change its behaviour. Keep the names and signatures of existing functions, private ones included. Existing tests that contradict these rules should be updated. You are working offline. When everything is done, answer with a short summary."
+}

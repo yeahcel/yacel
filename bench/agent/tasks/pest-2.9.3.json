@@ -1,0 +1,9 @@
+{
+ "crate": "pest",
+ "old": "2.9.3",
+ "new": "2.9.4",
+ "goal": [
+  "position::tests::skip_until_empty_third_string"
+ ],
+ "prompt": "Fix `Position::skip_until` in this Rust crate. It moves to the nearest place where one of the given strings occurs and returns true, or moves to the end and returns false. For some lists of three strings the result is wrong.\n\nAn empty string occurs everywhere, so a list that contains one must match at once, without moving. With the input `xyb`, `skip_until(&[\"a\", \"b\", \"\"])` must return true and leave the position at 0.\n\nNothing else may change its behaviour. Keep the names and signatures of existing functions, private ones included. Existing tests that contradict these rules should be updated. You are working offline. When everything is done, answer with a short summary."
+}

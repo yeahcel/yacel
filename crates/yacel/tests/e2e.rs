@@ -396,6 +396,22 @@ impl Client {
 }
 
 #[test]
+fn the_first_comparison_is_prepared_only_where_the_project_was_built() {
+    let p = Project::new("warm", "pub fn half(x: u8) -> u8 { x / 2 }\n#[test]\nfn halves() { assert_eq!(half(4), 2) }\n");
+    let (code, out) = p.yacel(&["warm"]);
+    assert_eq!((code, p.0.join("target/yacel").exists()), (0, false), "{out}");
+
+    let mut cmd = Command::new("cargo");
+    assert!(cmd.args(["test", "--no-run"]).current_dir(&p.0).env_remove("CARGO_TARGET_DIR").output().unwrap().status.success());
+    let mut c = Client::start(&p, &[]);
+    c.greet();
+    wait_until("nothing was prepared", || p.0.join("target/yacel/old.build").exists());
+    p.edit("x / 2", "x / 3");
+    let (text, failed) = c.call("verify", json!({}));
+    assert!(!failed && about(&text, "half").contains("DIFFERS") && text.contains("TEST FAILED  halves"), "{text}");
+}
+
+#[test]
 fn agents_can_call_it_the_older_way() {
     let p = Project::new("mcp-old", SHOP);
     p.edit("l.qty <= 0", "l.qty < 0");

@@ -397,10 +397,26 @@ impl Server {
     }
 }
 
+/// Starts the slow part of the first comparison early, with low priority. A call that comes
+/// before it is ready waits for it, because it needs the same work done.
+fn warm(server: &Server) -> Option<Child> {
+    #[cfg(unix)]
+    let mut cmd = Command::new("nice");
+    #[cfg(unix)]
+    cmd.args(["-n", "10"]).arg(&server.exe);
+    #[cfg(not(unix))]
+    let mut cmd = Command::new(&server.exe);
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut cmd, 0x4000); // below normal priority
+    cmd.arg("warm").args(&server.options).current_dir(&server.root);
+    cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().ok()
+}
+
 /// Serves until stdin ends. `root` is the only place calls may work in.
 pub fn serve(root: PathBuf, options: Vec<String>, budget: u64) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let server = Arc::new(Server { exe, root: canon(&root), options, budget, calls: Default::default() });
+    let warming = warm(&server);
     let (mut input, mut line, mut greeted) = (std::io::stdin().lock(), vec![], false);
     while input.read_until(b'\n', &mut line).is_ok_and(|n| n > 0) {
         if !line.trim_ascii().is_empty() {
@@ -414,6 +430,12 @@ pub fn serve(root: PathBuf, options: Vec<String>, budget: u64) -> Result<(), Str
     }
     let running: Vec<_> = hold(&server.calls).values().cloned().collect();
     running.iter().for_each(|c| c.cancel());
+    if let Some(mut c) = warming {
+        if let Ok(None) = c.try_wait() {
+            kill_tree(c.id());
+            let _ = c.wait();
+        }
+    }
     Ok(())
 }
 

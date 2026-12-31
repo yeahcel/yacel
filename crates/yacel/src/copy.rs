@@ -26,6 +26,8 @@ pub struct Want {
     pub mutate: Vec<Fid>,
     /// Extra literals per function, so that two versions receive the same inputs.
     pub lits: HashMap<Fid, Literals>,
+    /// Build the project's own tests even when nothing is mutated.
+    pub tests: bool,
 }
 
 pub struct Probe {
@@ -260,11 +262,12 @@ pub fn build(repo: &Repo, from: &Path, name: &str, pkg: &Package, src: &[Source]
     let mut round = 0;
     // The project's own tests are needed only to judge them. Compiling them can take longer than
     // everything else.
-    let mut tests = !want.mutate.is_empty();
+    let all = want.tests || !want.mutate.is_empty();
+    let mut tests = all;
     let (dest, exes, lost, planned, tag) = loop {
         let a = assemble(src, want, &sites, tests, &mut ban);
         let dest = repo.materialize(from, name, &a.files).map_err(Failure::Tool)?;
-        match repo.build_tests(&dest, pkg, !want.mutate.is_empty()) {
+        match repo.build_tests(&dest, pkg, all) {
             Ok((exes, lost)) => break (dest, exes, lost, a.probes, a.tag),
             Err(errors) => {
                 let culprits = ban_culprits(&errors, &a.marks, &sites, &mut ban);

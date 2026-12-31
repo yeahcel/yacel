@@ -1,0 +1,9 @@
+{
+ "crate": "roxmltree",
+ "old": "0.21.1",
+ "new": "0.21.2",
+ "goal": [
+  "deeply_nested_elements"
+ ],
+ "prompt": "Fix a crash in this Rust crate: parsing deeply nested elements overflows the stack. A text made of 200,000 times `<a>` followed by 200,000 times `</a>` must parse on an ordinary thread, also in a debug build, and all its elements must be in the document.\n\nResults, errors and error positions for all other input stay as they are, including entities that contain elements.\n\nNothing else may change its behaviour. Keep the names and signatures of existing functions, private ones included. Existing tests that contradict these rules should be updated. You are working offline. When everything is done, answer with a short summary."
+}

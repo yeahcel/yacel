@@ -63,6 +63,7 @@ MCP destekleyen diğer programlarda ayar genellikle şöyledir:
 ```
 
 - Agent beş aracı doğrudan görür: `verify`, `check`, `diff`, `strength`, `outline`. Ne zaman kullanacağını sunucu anlatır, ayrıca yönerge yazmanız gerekmez.
+- Sunucu açılınca ilk karşılaştırmayı arka planda, düşük öncelikle hazırlar. Bunu yalnızca tek paketli ve daha önce derlenmiş bir projede yapar, çünkü derlemek projenin derleme betiğini de çalıştırır.
 - Agent proje klasörünün dışında çalışamaz ve `--pure` seçeneğini veremez. Bir kütüphaneye siz kefil oluyorsanız sunucu komutuna ekleyin: `yacel mcp --pure syn`.
 - Testler 90 saniye sonuç vermezse durdurulur ve takılan test bildirilir (`--hang`).
 - Vazgeçilen çağrı, başlattığı bütün süreçlerle birlikte sonlanır.

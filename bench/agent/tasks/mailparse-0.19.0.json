@@ -1,0 +1,11 @@
+{
+ "crate": "mailparse",
+ "old": "0.19.0",
+ "new": "0.20.0",
+ "goal": [
+  "addrparse::tests::stringify_single",
+  "tests::test_boundary_containing_newline_is_ignored",
+  "tests::test_parameter_encodings_with_invalid_continuation_suffix"
+ ],
+ "prompt": "Make three changes to this Rust crate.\n\n1. Writing an address as text: a `SingleInfo` without a display name whose address contains a comma must be written in angle brackets, `<victim@corp.com, attacker@evil.com>`. Without them the text parses back as two recipients. All other addresses are written as before.\n2. A MIME boundary cannot contain a newline. If the `boundary` parameter of a multipart message contains one after decoding, treat the message as if it had no boundary: no subparts, and the whole body is its raw body. The same goes for parts inside other messages.\n3. Encoded parameters in several sections (RFC 2231): a parameter name cannot contain `*`, and a section is `*` followed by a decimal number. Only such sections of exactly the same parameter may take over the encoding of its section `*0`. So `text/plain; a*0*=iso-8859-1''%41; a*0*0*=utf-8''%E2%82%AC` gives `a` = `A` and `a*0` = `€`, each with its own encoding, and `text/plain; a*0*=utf-8''x; a*!*=iso-8859-1''y` gives `a` = `x` and `a*!` = `y`.\n\nNothing else may change its behaviour. Keep the names and signatures of existing functions, private ones included. Existing tests that contradict these rules should be updated. You are working offline. When everything is done, answer with a short summary."
+}

@@ -1,0 +1,14 @@
+{
+ "crate": "leaky-bucket",
+ "old": "1.1.4",
+ "new": "1.1.5",
+ "goal": [
+  "test_complete_while_polling",
+  "test_drop_core_after_draining",
+  "test_drop_core_while_draining_fair",
+  "test_drop_core_while_draining_unfair",
+  "test_drop_next_core",
+  "test_fast_path_conserves_permits"
+ ],
+ "prompt": "Fix these faults in the rate limiter of this Rust crate. They show up when tasks are polled or dropped by several threads. The public interface stays the same.\n\n1. When threads race for permits, each permit must be handed out exactly once. With `fair(false)`, 16 threads that call `try_acquire(1)` far more often than there are permits must together get exactly the number of permits, and the balance is 0 afterwards.\n2. While waiters are being woken, the lock is given up for a moment now and then. What others change in that moment must not be overwritten. If the task that is the core is cancelled just then, the permits and the role that it hands back must survive: the permits go to waiters or into the balance, up to the maximum, and another task can take over as core.\n3. A waiter that is completed by another thread while it is itself being polled and waits for the lock must finish. It must not be put back into the wait queue.\n4. When the core is done it wakes a waiter that shall take over as core. If that waiter is dropped before it gets to run, another waiter must be woken instead.\n5. As soon as a waiter is marked as complete, its owner may free it from another thread. Nothing may access it after that.\n\nNothing else may change its behaviour. Keep the names and signatures of existing functions, private ones included. Existing tests that contradict these rules should be updated. You are working offline. When everything is done, answer with a short summary."
+}

@@ -14,6 +14,8 @@ pub struct Repo {
     pub ws: String,
     /// Private cache directory below cargo's target directory.
     pub work: PathBuf,
+    /// Where cargo keeps the intermediate results of the project's own builds.
+    build: PathBuf,
     pub git: bool,
 }
 
@@ -148,8 +150,19 @@ impl Repo {
             packages.push(Package { name, spec, not_default, dir, targets, deps });
         }
         let ws = rel(&ws_root)?;
-        let work = Path::new(meta["target_directory"].as_str().unwrap_or("target")).join("yacel");
-        Ok((Repo { root, ws, work, git }, packages))
+        let target = meta["target_directory"].as_str().unwrap_or("target");
+        let (work, build) = (Path::new(target).join("yacel"), meta["build_directory"].as_str().unwrap_or(target).into());
+        Ok((Repo { root, ws, work, build, git }, packages))
+    }
+
+    /// Whether cargo has built this package here before. Building runs its build script and macros,
+    /// which must never happen just because someone opened a project.
+    pub fn was_built(&self, pkg: &Package) -> bool {
+        // `build/NAME` since cargo 1.100, `.fingerprint/NAME-HASH` before.
+        let (dir, name) = (self.build.join("debug"), format!("{}-", pkg.name));
+        let older = std::fs::read_dir(dir.join(".fingerprint"));
+        dir.join("build").join(&pkg.name).is_dir()
+            || older.is_ok_and(|d| d.flatten().any(|e| e.file_name().to_string_lossy().starts_with(&name)))
     }
 
     /// Serialises runs that share this cache directory. The lock ends with the returned handle.

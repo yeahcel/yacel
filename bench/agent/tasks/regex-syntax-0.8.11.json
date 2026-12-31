@@ -1,0 +1,11 @@
+{
+ "crate": "regex-syntax",
+ "old": "0.8.11",
+ "new": "0.8.12",
+ "goal": [
+  "ast::parse::tests::parser_can_be_reused",
+  "ast::tests::position_ord_is_consistent_with_eq",
+  "hir::translate::tests::smart_alternation"
+ ],
+ "prompt": "Fix three faults in this Rust crate.\n\n1. `ast::Position`: the ordering contradicts equality. Two positions with the same offset but different lines or columns are not equal, yet `cmp` calls them equal. Order by offset, then line, then column.\n2. `ast::parse::Parser`: parsing a second pattern with the same parser panics. A parser must be reusable, and every parse must give the same result as with a new parser: capture indices start at 1 again, and group names of earlier patterns are not duplicates.\n3. `hir`: alternations are simplified by moving a common prefix of all branches to the front. This is wrong if the prefix can match in more than one way, because it changes which branch wins: `ab*b|ab*c` matches `abb` in `abbc`, but `ab*(?:b|c)` matches `abbc`. Only literals, classes and look-around assertions may be moved to the front. The prefix ends at the first other expression, so `ab*b|ab*c` becomes the same as `a(?:b*b|b*c)`.\n\nNothing else may change its behaviour. Keep the names and signatures of existing functions, private ones included. Existing tests that contradict these rules should be updated. You are working offline. When everything is done, answer with a short summary."
+}

@@ -265,6 +265,15 @@ fn test_changes(new: &BTreeMap<String, TestFn>, old: &BTreeMap<String, TestFn>) 
         .collect()
 }
 
+/// Builds both copies from the earlier version, so that a later comparison only has to compile
+/// what was edited in between.
+pub fn warm(repo: &Repo, pkg: &Package, base: &Path, pure: &HashSet<String>) -> Result<(), Failure> {
+    let src = load(base, pkg, &Setting::read(repo, pkg, Some(base), pure)).map_err(Failure::Tool)?;
+    copy::build(repo, base, "new", pkg, &src, &Want { tests: true, ..Want::default() })?;
+    copy::build(repo, base, "old", pkg, &src, &Want::default())?;
+    Ok(())
+}
+
 pub fn analyze(repo: &Repo, pkg: &Package, base: Option<&Path>, o: &Opts) -> Result<Report, Failure> {
     let tool = Failure::Tool;
     let set = Setting::read(repo, pkg, base, &o.pure);

@@ -74,14 +74,19 @@ def cargo_env(home, target=None):
 def tests(tree, env):
     """Result by test name, or an error text."""
     cmd = ["cargo", "test", "--offline", "--no-fail-fast", "--lib", "--bins", "--tests"]
-    code, out, err = sh(cmd, tree, env, 300)
+    code, out, err = sh([*cmd, "--no-run"], tree, env)
+    if code != 0:
+        return (re.search(r"^error.*", err, re.M) or ["does not build"])[0]
+    out = sh(cmd, tree, env, 40)[1]
     found = {}
     for m in re.finditer(r"^test (\S+)(?: - should panic)? \.\.\. (ok|FAILED|ignored)", out, re.M):
         found[m[1]] = "FAILED" if "FAILED" in (found.get(m[1]), m[2]) else m[2]
-    if code is None:
-        return "tests did not end within 300 s"
-    if "error: could not compile" in err or not found and code != 0:
-        return (re.search(r"^error.*", err, re.M) or ["does not build"])[0]
+    # A test that never ends or ends the whole program, by overflowing the stack for instance, hides
+    # others. Each of those is run by itself.
+    listed = sh([*cmd, "--", "--list", "--format", "terse"], tree, env)[1]
+    for name in re.findall(r"^(\S+): test$", listed, re.M):
+        if name not in found:
+            found[name] = "FAILED" if fails(tree, env, name, 1) else "ok"
     return found
 
 
@@ -93,13 +98,29 @@ def fails(tree, env, name, times=100):
     for n in range(times):
         if n == 5 and failed == 5:
             return times
-        out = "".join(sh([e, "--exact", name], tree, env, 60)[1] for e in exes)
+        out = "".join(sh([e, "--exact", name], tree, env, 20)[1] for e in exes)
         failed += "1 passed" not in out
     return failed
 
 
 def files(root, sub):
     return {p.relative_to(root).as_posix() for p in (root / sub).rglob("*") if p.is_file()}
+
+
+def blocks(root):
+    """The sections of a manifest."""
+    return re.split(r"(?m)^(?=\[)", (root / "Cargo.toml").read_text())
+
+
+def list_tests(dest, new):
+    """Published manifests name every file in `tests`, so the list has to follow the files."""
+    is_test = lambda b: b.startswith("[[test]]")
+    get = lambda b, key: (re.search(rf'^{key} = "(.*)"', b, re.M) or ["", ""])[1]
+    path = lambda b: get(b, "path") or f"tests/{get(b, 'name')}.rs"
+    mine = [b for b in blocks(dest) if not is_test(b) or (dest / path(b)).is_file()]
+    have = {path(b) for b in mine if is_test(b)}
+    more = [b for b in blocks(new) if is_test(b) and path(b) not in have]
+    (dest / "Cargo.toml").write_text("".join(mine).rstrip() + "\n\n" + "".join(more))
 
 
 def with_tests_of(tree, new, dest):
@@ -111,6 +132,7 @@ def with_tests_of(tree, new, dest):
     shutil.rmtree(dest / "tests", ignore_errors=True)
     if (new / "tests").is_dir():
         shutil.copytree(new / "tests", dest / "tests")
+    list_tests(dest, new)
     for f in files(new, "src"):
         to = dest / f
         if is_test(f) or not f.endswith(".rs") and not to.exists():
@@ -125,7 +147,7 @@ class Task:
     def __init__(self, name, work):
         self.name = name
         spec = json.loads((HERE / "tasks" / f"{name}.json").read_text())
-        self.prompt, self.new_version = spec["prompt"], spec["new"]
+        self.prompt, self.new_version, self.goal = spec["prompt"], spec["new"], spec["goal"]
         self.dir = work / name
         cache = work / "crates"
         cache.mkdir(parents=True, exist_ok=True)
@@ -144,11 +166,17 @@ class Task:
         must(["cargo", "fetch"], start, env)
         if list(self.home.glob(f"registry/*/*/{spec['crate']}-{spec['new']}*")):
             sys.exit(f"{name}: the new version is among the dependencies")
+        warm = cargo_env(self.home, self.dir / "target")
+        if sh(["cargo", "test", "--offline", "--no-run"], start, warm)[0] != 0:
+            # Examples may need helper packages that were never published.
+            (start / "Cargo.toml").write_text("".join(b for b in blocks(start) if not b.startswith("[[example]]")))
+            shutil.rmtree(start / "examples", ignore_errors=True)
+            must(["cargo", "test", "--offline", "--no-run"], start, warm)
         git = ["git", "-c", "user.name=bench", "-c", "user.email=bench@example.com"]
         for cmd in (["git", "init", "-q"], ["git", "add", "-A", "-f"], [*git, "commit", "-qm", "start"]):
             must(cmd, start)
         self.start = start
-        self.goal, self.keep = self.validate()
+        self.keep = self.validate()
 
     def judge(self, tree, name="judged"):
         """Results of the hidden tests on `tree`."""
@@ -166,14 +194,17 @@ class Task:
         return here > 10 and there <= 2, f"{test}: fails in {here} of 100 runs, in the real solution in {there}"
 
     def validate(self):
-        """Tests the change makes pass, and tests that pass before and after."""
+        """Tests that pass before and after the change."""
         old, new = self.judge(self.start), self.judge(self.new_on_old_manifest(), "reference")
         if isinstance(old, str) or isinstance(new, str):
             sys.exit(f"{self.name}: old: {old if isinstance(old, str) else 'ok'}; new: {new if isinstance(new, str) else 'ok'}")
-        goal = sorted(t for t, r in new.items() if r == "ok" and old.get(t) != "ok")
-        if not goal:
-            sys.exit(f"{self.name}: no hidden test fails on the old version")
-        return goal, sorted(t for t, r in new.items() if r == "ok" and old.get(t) == "ok")
+        # Faults between threads do not show every time, so an old version may pass by luck.
+        passes = [t for t in self.goal if old.get(t) == "ok"]
+        if wrong := [t for t in self.goal if new.get(t) != "ok"] + [t for t in new if new[t] == "ok" and old.get(t) != "ok" and t not in self.goal]:
+            sys.exit(f"{self.name}: the list of goals does not fit: {wrong}")
+        if passes:
+            print(f"{self.name}: passes on the old version this time: {passes}")
+        return sorted(t for t, r in new.items() if r == "ok" and old.get(t) == "ok" and t not in self.goal)
 
     def new_on_old_manifest(self):
         """The real solution with the dependencies the agent has."""
@@ -269,7 +300,8 @@ def read(events, task, tree):
                 tools[c["name"]] += 1
                 text = json.dumps(c.get("input", {}))
                 # The solution is on this disk too, outside the agent's folder.
-                elsewhere = str(task.dir.parent) in text.replace(str(tree), "").replace(str(task.home), "") or "../.." in text
+                others = text.replace(str(tree), "").replace(str(task.home), "")
+                elsewhere = str(task.dir.parent) in others or str(HERE.parents[1]) in others or "../.." in text
                 if LEAK.search(text) or task.new_version in text or elsewhere:
                     suspicious.append(text[:300])
             elif c.get("type") == "tool_result" and c.get("tool_use_id") in begun:
@@ -285,7 +317,7 @@ def read(events, task, tree):
         end = max(end, b)
     use = result.get("usage", {})
     return dict(
-        done=result.get("subtype") == "success" and not result.get("is_error"), turns=result.get("num_turns"), tool_secs=round(waiting, 1),
+        ended=result.get("subtype"), done=result.get("subtype") == "success" and not result.get("is_error"), turns=result.get("num_turns"), tool_secs=round(waiting, 1),
         tools=dict(tools), yacel=calls, model=init.get("model"), servers=[s.get("name") + ":" + s.get("status", "") for s in init.get("mcp_servers", [])],
         tokens={k: use.get(k) for k in ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")},
         list_price_usd=result.get("total_cost_usd"), refused=refused, suspicious=suspicious, answer=result.get("result"))
@@ -301,7 +333,10 @@ def score(task, tree, r):
     else:
         for key, names in (("failed", task.goal), ("broken", task.keep)):
             r[key] = []
-            for t in (t for t in names if hidden.get(t) != "ok"):
+            # A goal must hold every time, not just once.
+            env = cargo_env(task.home, task.dir / "target")
+            luck = lambda t: key == "failed" and fails(task.dir / "judged", env, t, 20)
+            for t in (t for t in names if hidden.get(t) != "ok" or luck(t)):
                 real, note = task.really_fails(t)
                 r[key] += [t] if real else []
                 r["unstable"] += [note] if note else []
@@ -350,13 +385,19 @@ def main():
     tool = must(["git", "log", "-1", "--format=%h", "--", "crates"], HERE.parents[1]).strip()
     # One after the other, because sessions side by side would slow each other down.
     rng = random.Random(opts.seed)
+    lines = opts.out.read_text().splitlines() if opts.out.exists() else []
+    finished = {(r["task"], r["arm"], r["repeat"]) for r in map(json.loads, lines)}
     for rep in range(opts.repeat):
         for t in tasks:
             arms = opts.arms.split(",")
             rng.shuffle(arms)
             for arm in arms:
+                if (t.name, arm, rep) in finished:
+                    continue
                 tree, r = attempt(t, arm, opts, opts.work / "sessions" / f"{t.name}-{rep}-{arm}")
                 r = dict(task=t.name, arm=arm, repeat=rep, claude_code=version, yacel_version=tool, asked_model=opts.model, effort=opts.effort, limit=opts.limit, **r)
+                if not r["done"] and r["in_time"] and not str(r["ended"]).startswith("error_max"):
+                    sys.exit(f"{t.name} {arm}: the session broke off, which says nothing about the arm: {r['ended']} {r['answer']}\nRun the same command again later; finished sessions are kept.")
                 (tree.parent / "measured.json").write_text(json.dumps(r, ensure_ascii=False))
                 keep(opts, score(t, tree, r))
 

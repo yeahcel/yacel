@@ -1,0 +1,9 @@
+{
+ "crate": "configparser",
+ "old": "3.3.0",
+ "new": "3.3.1",
+ "goal": [
+  "uppercase_default_section_is_casefolded"
+ ],
+ "prompt": "Fix the handling of the default section's name in this Rust crate.\n\nAn `Ini` that is not case-sensitive stores section names in lowercase, but the name of the default section is kept as given. With the default section set to `DEFAULT`, a `[DEFAULT]` header in the input is therefore not recognised as the default section, and with cascading defaults, looking up a missing key can even recurse until the stack overflows.\n\nThe name of the default section must be treated like any other section name, whichever way it is set: with `set_default_section`, with `load_defaults` or with `Ini::new_from_defaults`. An `Ini` that is case-sensitive keeps the name as given, also if it becomes case-sensitive through the same `load_defaults` call.\n\nNothing else may change its behaviour. Keep the names and signatures of existing functions, private ones included. Existing tests that contradict these rules should be updated. You are working offline. When everything is done, answer with a short summary."
+}
