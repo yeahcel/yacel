@@ -681,7 +681,7 @@ Takvim vermiyorum, çünkü ekip ve bütçe belli değil. Her faz bir **kapıyla
 - `bench/agent` altyapısı ve 12 görevlik pilot, ardından 40 görevlik ölçüm
 - Kalan 76 agent dilini yerel hız ve zamanlama açısından tarama
 
-**Durum:** Hazır olanlar `outline`, `check`, `diff`, `strength`, hepsini birleştiren `verify` ve bunları agent'a sunan MCP sunucusu (`yacel mcp`). Deneyin proje havuzu da seçildi (`bench/agent/pool.json`, Ek B.7). Kalanlar `ctx`, `apply` ve deney koşucusu. Kapı 0 henüz ölçülmedi.
+**Durum:** Hazır olanlar `outline`, `check`, `diff`, `strength`, hepsini birleştiren `verify` ve bunları agent'a sunan MCP sunucusu (`yacel mcp`). Deneyin proje havuzu da seçildi (`bench/agent/pool.json`, Ek B.7). Deney koşucusu yazıldı ve bir görevle denendi (`bench/agent`, Ek B.8). Kalanlar `ctx` ve `apply`. Kapı 0 henüz ölçülmedi.
 
 **Kapı 0:** Araçlı Rust, sade Rust'a göre doğru çözüme ulaşma süresini en az %20 kısaltıyor ve sessiz hata oranı artmıyor.
 **Geçmezse:** Araç tasarımı yanlıştır. Dile geçmeden düzeltilir.
@@ -807,8 +807,8 @@ Süre ölçümü adil olsun diye bütün kollar aynı modelle, aynı saatlerde v
 3. ~~`rustc` JSON çıktısını 9.2'deki biçime çeviren sarmalayıcıyı yaz.~~ Bitti (`check`).
 4. `ctx` için imza + çağrılan + çağıran + test toplayıcısını yaz.
 5. `apply` ekle. Davranış farkı (`diff`), test gücü (`strength`) ve MCP sunucusu bitti.
-6. `bench/agent` koşucusunu yaz: görev, kol, tekrar, süre dağılımı ve sessiz hata kaydı.
-7. 12 pilot görevi seç, eşikleri kaydet. Havuz hazır: 25 projeden 31 gerçek değişiklik. Gizli test olarak projelerin kendi yeni testleri kullanılacak.
+6. ~~`bench/agent` koşucusunu yaz: görev, kol, tekrar, süre ve sessiz hata kaydı.~~ Bitti, bir görevle denendi (Ek B.8).
+7. 12 pilot görevi seç, eşikleri kaydet. Havuz hazır: 25 projeden 31 gerçek değişiklik. Gizli test olarak projelerin kendi yeni testleri kullanılıyor. İlk görevin metni yazıldı, 11 görev kaldı.
 8. Pilotu koş ve Kapı 0 için ilk raporu çıkar.
 9. Ek A gramerinden elle yazılmış ayrıştırıcıya ve biçimlendiriciye başla.
 10. Çekirdek kartın ilk sürümünü yaz, örneklerini CI'da ayrıştır.
@@ -1001,6 +1001,29 @@ Ortam: 4 çekirdekli Intel Xeon 2,60 GHz sanal makine, Linux, rustc 1.100.1, cla
 - "Fark gösterildi", gösterilen farkın düzeltilen hatanın kendisi olduğu anlamına gelmez. Tek tek incelenmedi.
 - Karşılaştırılamayanların başlıca nedenleri: girdisi üretilemeyen türler, kapanış (closure) alan fonksiyonlar, dosya veya saat kullanan kod.
 - Havuz yalnızca kütüphanelerden oluşuyor. Uygulama kodunda oran daha düşük: aracın kendi kodunda 201 fonksiyonun 30'u (%15).
+
+**B.8 Koşucunun ilk denemesi.** 31 Aralık 2026, `53e7f13` sürümü, Claude Code 2.1.358. Bir görev, kol başına bir oturum. Amaç koşucuyu sınamaktı. **Araç hakkında bir sonuç çıkmaz.**
+
+Görev, kurayla havuzdan çıkan `bytesize` 2.7.0 → 2.7.1 değişikliğidir (21 satır eklendi, 6 satır silindi). 4 gizli testin geçmeye başlaması, 31 testin geçmeye devam etmesi gerekiyordu.
+
+| | R0, standart araçlar | R1, `yacel` ile |
+|---|---|---|
+| Gizli testler | Hepsi geçti | Hepsi geçti |
+| Süre | 54,3 sn | 57,5 sn |
+| Araç beklenen süre | 7,7 sn | 15,5 sn |
+| Araç çağrısı | 4 | 4, biri `verify` |
+| Çıktı token'ı | 5.630 | 5.182 |
+| Liste fiyatıyla karşılığı | 0,41 $ | 0,42 $ |
+
+**Ne öğrenildi?**
+
+- Model aracı yönergede adı geçmeden, kendiliğinden ve doğru yerde kullandı. `verify` istenen farkı gerçek girdiyle gösterdi (`1024.0 KiB` → `1.0 MiB`) ve değiştirilen eski testi bildirdi.
+- `verify` 15,4 saniye sürdü. Aynı değişiklikte tek başına çalışınca ilk seferi 10,1, ikincisi 1,0 saniye. Yani süre çoğunlukla ilk derlemeden geliyor. Kısa işlerde bu, kazancı silecek kadar büyük.
+- Bu görev kolaydı, iki oturum da ilk denemede çözdü. Aracın sessiz hatayı azaltıp azaltmadığı böyle görevlerde görülemez.
+
+**Düzeltilen ölçüm hatası.** İlk değerlendirme R1'i "sessiz hata" saydı. Kalan test (`string_round_trip`) rastgele girdi kullanıyor. Aynı test 400 çalıştırmada eski sürümde 1, projenin gerçek çözümünde 3, R1'in kodunda 3, R0'ın kodunda 0 kez kaldı. Yani hata agent'ın kodundan gelmiyordu. Kural sonuç görüldükten sonra, iki kol için aynı olacak biçimde değiştirildi: her çalıştırmada kalmayan bir test, 100 çalıştırmanın 10'undan fazlasında kalıyor ve gerçek çözümde en fazla 2 kez kalıyorsa hata sayılır. İki oturum da bu kuralla, model çalıştırılmadan yeniden değerlendirildi.
+
+**Sınırları:** Ağ erişimi kapatılmadı, yalnızca web araçları verilmedi ve şüpheli komutlar kaydedildi (bu denemede yok). Oturumlar aynı makinede arka arkaya çalışır. İlk oturumun geçici dosyaları ikinciye açıktı, ikinci oturum onları okumadı. Koşucu artık bunları araya girip kaldırıyor.
 
 ---
 

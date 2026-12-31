@@ -1,0 +1,6 @@
+{
+ "crate": "bytesize",
+ "old": "2.7.0",
+ "new": "2.7.1",
+ "prompt": "Make two changes to this Rust crate.\n\n1. Display: rounding to the requested number of decimals can carry a value up to a whole next unit. `ByteSize(1_048_575)` is shown as `1024.0 KiB` today. Such a value must be shown in the next unit instead, here `1.0 MiB`. This applies to every display format, and it depends on the precision the caller asks for: with `{:.3}` the same value is still `1023.999 KiB`.\n2. Parsing: ignore spaces and tabs before and after the text, so that ` 12 MB\\t` parses like `12 MB`. Newlines and other Unicode whitespace around the value stay an error, and so does whitespace between digits.\n\nNothing else may change its behaviour. Existing tests that contradict these rules should be updated. You are working offline. When everything is done, answer with a short summary."
+}
