@@ -95,7 +95,9 @@ NOT COMPARED and NOT MEASURED as unchecked, and say so in the summary.
 | Yanlış alarm veriyor mu? | 33 kütüphane kendisiyle karşılaştırıldı. 1.846 karşılaştırmada **0** |
 | Karşılaştırabildiği fonksiyonda hatayı kaçırıyor mu? | Bilerek yapılan hataların yaklaşık **%91'ini** gördü |
 
-Yani araç bir fark gösterdiğinde güvenilirdir, ama gerçek değişikliklerin yarıdan fazlasında bazı fonksiyonlara bakamaz ve bunu `NOT COMPARED` diye yazar. Yöntem ve sınırlar PLAN.md'nin Ek B.6 ve B.7 bölümlerinde. Aracın agent'ları gerçekten hızlandırıp hızlandırmadığı **henüz ölçülmedi**.
+Yani araç bir fark gösterdiğinde güvenilirdir, ama gerçek değişikliklerin yarıdan fazlasında bazı fonksiyonlara bakamaz ve bunu `NOT COMPARED` diye yazar. Yöntem ve sınırlar PLAN.md'nin Ek B.6 ve B.7 bölümlerinde.
+
+**Agent'ları hızlandırıyor mu? İlk ölçüme göre hayır.** 11 gerçek görevde Claude, `yacel` ile de onsuz da hepsini çözdü ve `yacel` ile %17 daha uzun sürdü. Görev başına tek oturum olduğu için bu bir eğilimdir. Ayrıntılar PLAN.md, Ek B.9.
 
 ## Sınırlar
 

@@ -126,7 +126,9 @@ def list_tests(dest, new):
 def with_tests_of(tree, new, dest):
     """`tree` with the tests of the version `new` in place of its own."""
     is_test = lambda f: re.search(r"(^|/)tests?(/|\.rs$)", f)
-    split = lambda t: (t, "") if (i := t.find("#[cfg(test)]\nmod ")) < 0 else (t[:i], t[i:])
+    # Also modules that need a feature besides: #[cfg(all(test, feature = "chrono"))]
+    module = re.compile(r"^#\[cfg\((all\()?test\b.*\]\nmod ", re.M)
+    split = lambda t: (t[:m.start()], t[m.start():]) if (m := module.search(t)) else (t, "")
     shutil.rmtree(dest, ignore_errors=True)
     shutil.copytree(tree, dest, ignore=shutil.ignore_patterns("target", ".git"))
     shutil.rmtree(dest / "tests", ignore_errors=True)
@@ -198,6 +200,9 @@ class Task:
         old, new = self.judge(self.start), self.judge(self.new_on_old_manifest(), "reference")
         if isinstance(old, str) or isinstance(new, str):
             sys.exit(f"{self.name}: old: {old if isinstance(old, str) else 'ok'}; new: {new if isinstance(new, str) else 'ok'}")
+        # A hidden test that never reached the old code would count as failed for every agent.
+        if lost := [t for t in self.goal if t not in old]:
+            sys.exit(f"{self.name}: these hidden tests could not be put onto the old version: {lost}")
         # Faults between threads do not show every time, so an old version may pass by luck.
         passes = [t for t in self.goal if old.get(t) == "ok"]
         if wrong := [t for t in self.goal if new.get(t) != "ok"] + [t for t in new if new[t] == "ok" and old.get(t) != "ok" and t not in self.goal]:
@@ -388,9 +393,13 @@ def main():
     lines = opts.out.read_text().splitlines() if opts.out.exists() else []
     finished = {(r["task"], r["arm"], r["repeat"]) for r in map(json.loads, lines)}
     for rep in range(opts.repeat):
-        for t in tasks:
+        # Each arm goes first equally often, because the first session may find colder caches.
+        turn = list(range(len(tasks)))
+        rng.shuffle(turn)
+        for t, k in zip(tasks, turn):
             arms = opts.arms.split(",")
-            rng.shuffle(arms)
+            k = (k + rep) % len(arms)
+            arms = arms[k:] + arms[:k]
             for arm in arms:
                 if (t.name, arm, rep) in finished:
                     continue

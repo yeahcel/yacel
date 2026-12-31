@@ -11,7 +11,7 @@ python3 bench/agent/run.py judge bytesize-2.7.0        # duran oturumları yenid
 
 - **Görev:** Açık kaynak bir projenin gerçek bir güncellemesi. Agent eski sürümü ve ne istendiğini görür. Yeni sürümün testlerini görmez, onlarla değerlendirilir.
 - **Kollar:** `R0` standart araçlar, `R1` bunlara ek olarak `yacel` MCP sunucusu. Model, yönerge ve sınırlar aynıdır.
-- **Sıra:** Oturumlar arka arkaya çalışır. Hangi kolun önce geleceğini `--seed` belirler.
+- **Sıra:** Oturumlar arka arkaya çalışır. Her kol eşit sayıda önce gelir, hangi görevde olduğunu `--seed` belirler.
 - **Sonuç:** Her oturum `--work` klasöründeki `results.jsonl` dosyasına bir satır yazar. Konuşmanın tamamı ve değişiklik de orada kalır.
 
 | Alan | Anlamı |
@@ -32,5 +32,7 @@ Tur başlamadan yazıldı (31 Aralık 2026).
 - **Ölçüler:** Çözülen görev, sessiz hata, süre. Çözülmeyen görevin süresi 20 dakika sayılır. Süre oranı görev görev hesaplanır, geometrik ortalaması alınır.
 - **Karar:** R1 en az %20 daha kısa sürer ve R0'dan fazla sessiz hata yapmazsa üç tekrarlı tam pilota geçilir. Aksi hâlde önce nedenleri incelenir.
 - 11 çift bir eğilimi gösterir, kanıt sayılmaz.
+
+**Sonuç:** Koşul sağlanmadı. İki kol da 11 görevi çözdü, R1 %17 daha uzun sürdü. Ayrıntılar PLAN.md, Ek B.9.
 
 Agent'ın ağ erişimi engellenmez, yalnızca web araçları verilmez ve şüpheli komutlar kaydedilir. Aday projeler `pool.json` içindedir.

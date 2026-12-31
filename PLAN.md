@@ -2,7 +2,7 @@
 
 - **Çalışma adı:** Yacel (dosya uzantısı `.ycl`). Depo adından geldi, değiştirilebilir.
 - **Tarih:** 30 Aralık 2026
-- **Durum:** Faz 0 aracının ilk sürümü çalışıyor (`crates/yacel`, kullanımı README'de, ölçümleri Ek B.6'da). Agent deneyi henüz yapılmadı. Derleyici henüz yok. Bu belgedeki dil örnekleri yalnızca sözdizimi açısından sınandı.
+- **Durum:** Faz 0 aracının ilk sürümü çalışıyor (`crates/yacel`, kullanımı README'de, ölçümleri Ek B.6'da). İlk agent deneyinde araç hız kazandırmadı: 11 görevde iki kol da her şeyi çözdü, araçlı kol %17 daha uzun sürdü (Ek B.9). Derleyici henüz yok. Bu belgedeki dil örnekleri yalnızca sözdizimi açısından sınandı.
 
 Metindeki iddiaların dayanağı şöyle işaretli:
 
@@ -681,7 +681,9 @@ Takvim vermiyorum, çünkü ekip ve bütçe belli değil. Her faz bir **kapıyla
 - `bench/agent` altyapısı ve 12 görevlik pilot, ardından 40 görevlik ölçüm
 - Kalan 76 agent dilini yerel hız ve zamanlama açısından tarama
 
-**Durum:** Hazır olanlar `outline`, `check`, `diff`, `strength`, hepsini birleştiren `verify` ve bunları agent'a sunan MCP sunucusu (`yacel mcp`). Deneyin proje havuzu da seçildi (`bench/agent/pool.json`, Ek B.7). Deney koşucusu yazıldı ve bir görevle denendi (`bench/agent`, Ek B.8). Kalanlar `ctx` ve `apply`. Kapı 0 henüz ölçülmedi.
+**Durum:** Hazır olanlar `outline`, `check`, `diff`, `strength`, hepsini birleştiren `verify` ve bunları agent'a sunan MCP sunucusu (`yacel mcp`). Deneyin proje havuzu da seçildi (`bench/agent/pool.json`, Ek B.7). Deney koşucusu yazıldı (`bench/agent`, Ek B.8) ve ilk tur koşuldu (Ek B.9). Kalanlar `ctx` ve `apply`.
+
+**İlk tur Kapı 0'ı geçmedi.** Süre %20 kısalmadı, %17 uzadı. Sessiz hata iki kolda da 0. 11 çift kesin kanıt değil, ama önceden yazılan kurala göre tam pilota geçilmez, önce araç düzeltilir.
 
 **Kapı 0:** Araçlı Rust, sade Rust'a göre doğru çözüme ulaşma süresini en az %20 kısaltıyor ve sessiz hata oranı artmıyor.
 **Geçmezse:** Araç tasarımı yanlıştır. Dile geçmeden düzeltilir.
@@ -808,8 +810,8 @@ Süre ölçümü adil olsun diye bütün kollar aynı modelle, aynı saatlerde v
 4. `ctx` için imza + çağrılan + çağıran + test toplayıcısını yaz.
 5. `apply` ekle. Davranış farkı (`diff`), test gücü (`strength`) ve MCP sunucusu bitti.
 6. ~~`bench/agent` koşucusunu yaz: görev, kol, tekrar, süre ve sessiz hata kaydı.~~ Bitti, bir görevle denendi (Ek B.8).
-7. 12 pilot görevi seç, eşikleri kaydet. Havuz hazır: 25 projeden 31 gerçek değişiklik. Gizli test olarak projelerin kendi yeni testleri kullanılıyor. İlk görevin metni yazıldı, 11 görev kaldı.
-8. Pilotu koş ve Kapı 0 için ilk raporu çıkar.
+7. ~~12 pilot görevi seç, eşikleri kaydet.~~ Bitti (`bench/agent/tasks`).
+8. ~~Pilotu koş ve Kapı 0 için ilk raporu çıkar.~~ İlk tur bitti, kapı geçilmedi (Ek B.9). Sıradaki: aracı ve görev türünü sonuca göre düzeltmek.
 9. Ek A gramerinden elle yazılmış ayrıştırıcıya ve biçimlendiriciye başla.
 10. Çekirdek kartın ilk sürümünü yaz, örneklerini CI'da ayrıştır.
 
@@ -1024,6 +1026,53 @@ Görev, kurayla havuzdan çıkan `bytesize` 2.7.0 → 2.7.1 değişikliğidir (2
 **Düzeltilen ölçüm hatası.** İlk değerlendirme R1'i "sessiz hata" saydı. Kalan test (`string_round_trip`) rastgele girdi kullanıyor. Aynı test 400 çalıştırmada eski sürümde 1, projenin gerçek çözümünde 3, R1'in kodunda 3, R0'ın kodunda 0 kez kaldı. Yani hata agent'ın kodundan gelmiyordu. Kural sonuç görüldükten sonra, iki kol için aynı olacak biçimde değiştirildi: her çalıştırmada kalmayan bir test, 100 çalıştırmanın 10'undan fazlasında kalıyor ve gerçek çözümde en fazla 2 kez kalıyorsa hata sayılır. İki oturum da bu kuralla, model çalıştırılmadan yeniden değerlendirildi.
 
 **Sınırları:** Ağ erişimi kapatılmadı, yalnızca web araçları verilmedi ve şüpheli komutlar kaydedildi (bu denemede yok). Oturumlar aynı makinede arka arkaya çalışır. İlk oturumun geçici dosyaları ikinciye açıktı, ikinci oturum onları okumadı. Koşucu artık bunları araya girip kaldırıyor.
+
+**B.9 İlk tur: 11 görev, 22 oturum.** 31 Aralık 2026, `35e6738` sürümü, Claude Code 2.1.358, tek model. Görevler ve karar kuralı tur başlamadan gönderildi (`bench/agent/README.md`).
+
+**Sonuç: `yacel` bu turda işe yaramadı.** İki kol da bütün görevleri çözdü, `yacel` olan kol %17 daha uzun sürdü. Karar kuralına göre tam pilota geçilmez.
+
+| | R0, standart araçlar | R1, `yacel` ile |
+|---|---|---|
+| Çözülen görev | 11 / 11 | 11 / 11 |
+| Sessiz hata | 0 | 0 |
+| Toplam süre | 1.626 sn | 1.826 sn |
+| Araç beklenen süre | 450 sn | 541 sn |
+| Çıktı token'ı | 136.904 | 154.678 |
+| Liste fiyatıyla karşılığı | 9,15 $ | 9,89 $ |
+
+Süre oranının geometrik ortalaması 1,17, %95 güven aralığı 1,04–1,33. Hedef en fazla 0,80 idi. Tek bir görev çıkarılınca oran 1,14 ile 1,21 arasında kalıyor.
+
+| Görev | R0 (sn) | R1 (sn) | Oran | Önce çalışan |
+|---|---|---|---|---|
+| pulldown-cmark | 265 | 398 | 1,50 | R1 |
+| flate2 | 158 | 177 | 1,12 | R0 |
+| roxmltree | 86 | 87 | 1,02 | R1 |
+| pest | 34 | 54 | 1,57 | R1 |
+| mailparse | 69 | 82 | 1,18 | R0 |
+| lru | 351 | 333 | 0,95 | R0 |
+| leaky-bucket | 283 | 246 | 0,87 | R0 |
+| configparser | 33 | 40 | 1,20 | R1 |
+| json5 | 64 | 79 | 1,23 | R1 |
+| regex-syntax | 71 | 97 | 1,36 | R1 |
+| croner | 211 | 233 | 1,11 | R1 |
+
+**Neden?** Oturum kayıtlarından:
+
+1. **`verify` hiçbir işin yerini almadı, üstüne eklendi.** 18 çağrının 16'sı agent'ın kendi `cargo test` komutuyla aynı anda başladı. Agent testleri de, eski ve yeni sürümü karşılaştırmayı da çoğu zaman ayrıca kendisi yaptı.
+2. **Farkın çoğu beklemek.** Bir `verify` ortalama 16 saniye sürdü. Agent toplam 157 saniye yalnızca `yacel` yanıtını bekledi, iki kol arasındaki fark 200 saniye. Bu bekleme hiç olmasaydı oran 1,03 olurdu. Yani araç sıfır sürede çalışsa bile bu görevlerde kazandırmazdı.
+3. **Düzeltilecek hata yoktu.** `verify`dan sonra hiçbir oturumda ürün kodunun davranışı değişmedi. Üç oturumda (pest, configparser, regex-syntax) agent, aracın gösterdiği zayıf noktalara test ekledi. Bu bir yarar, ama gizli testler onu ölçmüyor.
+
+**Bundan ne çıkar?** Bu boyda (3–250 satır), açık yazılmış ve kütüphane içinde kalan işlerde model zaten hata yapmıyor. Aracın hatayı azaltıp azaltmadığı burada ölçülemez. Bu tur "araç hatayı azaltmaz" demez, "bu görevlerde azaltacak hata yok ve zaman kaybettiriyor" der.
+
+**Düzeltilen ölçüm hatası.** İlk değerlendirme `croner`ı iki kolda da "sessiz hata" saydı. Kalan test ağaca hiç konmamıştı: koşucu test modüllerini yalnızca `#[cfg(test)]` ile tanıyordu, bu projede `#[cfg(all(test, feature = "chrono"))]` yazıyor. Düzeltmeden sonra 22 oturumun hepsi, model çalıştırılmadan yeniden değerlendirildi. Yalnızca bu iki karar değişti. Koşucu artık ağaca konamayan bir hedef test bulursa durur. İlk değerlendirmede de süre oranı 1,16 idi, karar aynı kalırdı.
+
+**Sınırları:**
+
+- Kol başına tek oturum, tek model. Aynı görevin süresi oturumdan oturuma değişir.
+- Kolların sırası dengesiz çıktı: R1 yedi görevde önce çalıştı. Oran bunlarda 1,27, R0'ın önce çalıştığı dört görevde 1,02. İki grubun ortalaması 1,14. Sıranın etkisi görevlerin farkından ayrılamıyor. Koşucu artık sırayı dengeliyor.
+- `lru` R0 oturumu bir bağımlılığın kaynağını okudu ve "şüpheli" işaretlendi. Elle incelendi, çözüm oradan gelmiyor.
+- `croner`da `verify` bir testi kaldı diye bildirdi. Test bellek kullanımını ölçüyor, araç ise kodu ölçüm için değiştiriyor. Mesaj bunu söylemeli.
+- Bu 11 görev artık incelendi. Araç bu sonuçlara göre değişirse yeni ölçüm başka görevlerle yapılmalı.
 
 ---
 
