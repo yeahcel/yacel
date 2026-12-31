@@ -1058,7 +1058,7 @@ Süre oranının geometrik ortalaması 1,17, %95 güven aralığı 1,04–1,33. 
 
 **Neden?** Oturum kayıtlarından:
 
-1. **`verify` hiçbir işin yerini almadı, üstüne eklendi.** 18 çağrının 16'sı agent'ın kendi `cargo test` komutuyla aynı anda başladı. Agent testleri de, eski ve yeni sürümü karşılaştırmayı da çoğu zaman ayrıca kendisi yaptı.
+1. **`verify` hiçbir işin yerini almadı, üstüne eklendi.** 18 çağrının 16'sı agent'ın kendi `cargo test` komutuyla aynı anda başladı. Eski ve yeni sürümü de 11 oturumun 5'inde ayrıca kendisi karşılaştırdı, `yacel` olmayan kolda da bu sayı 5.
 2. **Farkın çoğu beklemek.** Bir `verify` ortalama 16 saniye sürdü. Agent toplam 157 saniye yalnızca `yacel` yanıtını bekledi, iki kol arasındaki fark 200 saniye. Bu bekleme hiç olmasaydı oran 1,03 olurdu. Yani araç sıfır sürede çalışsa bile bu görevlerde kazandırmazdı.
 3. **Düzeltilecek hata yoktu.** `verify`dan sonra hiçbir oturumda ürün kodunun davranışı değişmedi. Üç oturumda (pest, configparser, regex-syntax) agent, aracın gösterdiği zayıf noktalara test ekledi. Bu bir yarar, ama gizli testler onu ölçmüyor.
 
@@ -1070,7 +1070,7 @@ Süre oranının geometrik ortalaması 1,17, %95 güven aralığı 1,04–1,33. 
 
 - Kol başına tek oturum, tek model. Aynı görevin süresi oturumdan oturuma değişir.
 - Kolların sırası dengesiz çıktı: R1 yedi görevde önce çalıştı. Oran bunlarda 1,27, R0'ın önce çalıştığı dört görevde 1,02. İki grubun ortalaması 1,14. Sıranın etkisi görevlerin farkından ayrılamıyor. Koşucu artık sırayı dengeliyor.
-- `lru` R0 oturumu bir bağımlılığın kaynağını okudu ve "şüpheli" işaretlendi. Elle incelendi, çözüm oradan gelmiyor.
+- `lru` R0 oturumu bir bağımlılığın kaynağını okudu ve "şüpheli" işaretlendi. Elle incelendi: okuduğu klasörde `lru`nun hiçbir sürümü yoktu.
 - `croner`da `verify` bir testi kaldı diye bildirdi. Test bellek kullanımını ölçüyor, araç ise kodu ölçüm için değiştiriyor. Mesaj bunu söylemeli.
 - Bu 11 görev artık incelendi. Araç bu sonuçlara göre değişirse yeni ölçüm başka görevlerle yapılmalı.
 
